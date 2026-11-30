@@ -50,10 +50,12 @@
 
 #define BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW               60
 
-// MONEY_SUPPLY - total number coins to be generated
-#define MONEY_SUPPLY                                    ((uint64_t)(-1))
-#define EMISSION_SPEED_FACTOR_PER_MINUTE                (20)
-#define FINAL_SUBSIDY_PER_MINUTE                        ((uint64_t)300000000000) // 3 * pow(10, 11)
+// MONEY_SUPPLY - total number coins to be generated: 1,000,000,000 OMB
+#define MONEY_SUPPLY                                    ((uint64_t)1000000000000000000) // pow(10, 18)
+// Block reward = (MONEY_SUPPLY - already_generated_coins) / OMBRE_EMISSION_DIVISOR, no tail emission
+#define OMBRE_EMISSION_DIVISOR                          ((uint64_t)50000000)
+#define EMISSION_SPEED_FACTOR_PER_MINUTE                (20) // unused by Ombre's emission; kept for upstream tests
+#define FINAL_SUBSIDY_PER_MINUTE                        ((uint64_t)0) // no tail emission
 
 #define CRYPTONOTE_REWARD_BLOCKS_WINDOW                 100
 #define CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V2    60000 //size of block (bytes) after which reward for block calculated using block size
@@ -62,16 +64,17 @@
 #define CRYPTONOTE_LONG_TERM_BLOCK_WEIGHT_WINDOW_SIZE   100000 // size in blocks of the long term block weight median window
 #define CRYPTONOTE_SHORT_TERM_BLOCK_WEIGHT_SURGE_FACTOR 50
 #define CRYPTONOTE_COINBASE_BLOB_RESERVED_SIZE          600
-#define CRYPTONOTE_DISPLAY_DECIMAL_POINT                12
+#define CRYPTONOTE_DISPLAY_DECIMAL_POINT                9
 // COIN - number of smallest units in one coin
-#define COIN                                            ((uint64_t)1000000000000) // pow(10, 12)
+#define COIN                                            ((uint64_t)1000000000) // pow(10, 9)
 
-#define FEE_PER_KB_OLD                                  ((uint64_t)10000000000) // pow(10, 10)
-#define FEE_PER_KB                                      ((uint64_t)2000000000) // 2 * pow(10, 9)
-#define FEE_PER_BYTE                                    ((uint64_t)300000)
-#define DYNAMIC_FEE_PER_KB_BASE_FEE                     ((uint64_t)2000000000) // 2 * pow(10,9)
-#define DYNAMIC_FEE_PER_KB_BASE_BLOCK_REWARD            ((uint64_t)10000000000000) // 10 * pow(10,12)
-#define DYNAMIC_FEE_PER_KB_BASE_FEE_V5                  ((uint64_t)2000000000 * (uint64_t)CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V2 / CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V5)
+// Fee constants: Monero's 12-decimal values divided by 1000, so they keep the same value in coins
+#define FEE_PER_KB_OLD                                  ((uint64_t)10000000) // pow(10, 7)
+#define FEE_PER_KB                                      ((uint64_t)2000000) // 2 * pow(10, 6)
+#define FEE_PER_BYTE                                    ((uint64_t)300)
+#define DYNAMIC_FEE_PER_KB_BASE_FEE                     ((uint64_t)2000000) // 2 * pow(10,6)
+#define DYNAMIC_FEE_PER_KB_BASE_BLOCK_REWARD            ((uint64_t)10000000000) // 10 * pow(10,9)
+#define DYNAMIC_FEE_PER_KB_BASE_FEE_V5                  ((uint64_t)2000000 * (uint64_t)CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V2 / CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V5)
 #define DYNAMIC_FEE_REFERENCE_TRANSACTION_WEIGHT         ((uint64_t)3000)
 
 #define ORPHANED_BLOCKS_MAX_COUNT                       100
@@ -221,8 +224,8 @@ namespace config
 {
   uint64_t const DEFAULT_FEE_ATOMIC_XMR_PER_KB = 500; // Just a placeholder!  Change me!
   uint8_t const FEE_CALCULATION_MAX_RETRIES = 10;
-  uint64_t const DEFAULT_DUST_THRESHOLD = ((uint64_t)2000000000); // 2 * pow(10, 9)
-  uint64_t const BASE_REWARD_CLAMP_THRESHOLD = ((uint64_t)100000000); // pow(10, 8)
+  uint64_t const DEFAULT_DUST_THRESHOLD = ((uint64_t)2000000); // 2 * pow(10, 6)
+  uint64_t const BASE_REWARD_CLAMP_THRESHOLD = ((uint64_t)100000); // pow(10, 5)
 
   uint64_t const CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX = 7;
   uint64_t const CRYPTONOTE_PUBLIC_INTEGRATED_ADDRESS_BASE58_PREFIX = 8;
@@ -233,7 +236,8 @@ namespace config
   boost::uuids::uuid const NETWORK_ID = { {
       0x3D, 0x45, 0xBD, 0x2C, 0xF7, 0x9D, 0x77, 0x44, 0xCB, 0x1C, 0x68, 0xD2, 0x23, 0xA7, 0xBF, 0xEF
     } }; // Ombre mainnet
-  std::string const GENESIS_TX = "013c01ff0001ffffffffffff03029b2e4c0281c0b02e7c53291a94d1d0cbff8883f8024f5142ee494ffbbd08807121017767aafcde9be00dcfd098715ebcf7f410daebc582fda69d24a28e9d0bc890d1";
+  // Block 0 pays 20 OMB to keys nobody can spend; reproduce with utils/ombre/genesis.py
+  std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
   uint32_t const GENESIS_NONCE = 10000;
 
   // Hash domain separators
@@ -276,7 +280,7 @@ namespace config
     boost::uuids::uuid const NETWORK_ID = { {
         0xEA, 0xA0, 0x20, 0xFA, 0x65, 0x83, 0xF8, 0x45, 0x1B, 0x0A, 0x19, 0x2C, 0x2A, 0xB4, 0xB3, 0x0E
       } }; // Ombre testnet
-    std::string const GENESIS_TX = "013c01ff0001ffffffffffff03029b2e4c0281c0b02e7c53291a94d1d0cbff8883f8024f5142ee494ffbbd08807121017767aafcde9be00dcfd098715ebcf7f410daebc582fda69d24a28e9d0bc890d1";
+    std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
     uint32_t const GENESIS_NONCE = 10001;
   }
 
@@ -291,7 +295,7 @@ namespace config
     boost::uuids::uuid const NETWORK_ID = { {
         0x39, 0xC3, 0x80, 0xDC, 0x25, 0x2B, 0xDA, 0xE8, 0xF7, 0xD2, 0x4A, 0x1F, 0x95, 0x49, 0x58, 0x38
       } }; // Ombre stagenet
-    std::string const GENESIS_TX = "013c01ff0001ffffffffffff0302df5d56da0c7d643ddd1ce61901c7bdc5fb1738bfe39fbe69c28a3a7032729c0f2101168d0c4ca86fb55a4cf6a36d31431be1c53a3bd7411bb24e8832410289fa6f3b";
+    std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
     uint32_t const GENESIS_NONCE = 10002;
   }
 }

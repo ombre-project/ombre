@@ -1,0 +1,1 @@
+Ombre genesis, Monero v0.18.5.4 base, 2026-11-30. Block 0 pays 20 OMB to keys derived from this text: burned, no premine, no dev fund.
