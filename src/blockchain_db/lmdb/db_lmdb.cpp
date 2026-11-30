@@ -1559,6 +1559,13 @@ void BlockchainLMDB::open(const std::string& filename, const int db_flags)
       MWARNING("Existing lmdb database was made by a later version (" << db_version << "). We don't know how it will change yet.");
       compatible = false;
     }
+    else if (db_version < 5) // every Ombre database starts at version 5; an older one belongs to another chain
+    {
+      txn.abort();
+      mdb_env_close(m_env);
+      m_open = false;
+      throw0(DB_ERROR(("The database in " + filename + " was made by another chain (LMDB version " + std::to_string(db_version) + "). It has not been changed. Move that folder elsewhere and start again.").c_str()));
+    }
 #if VERSION > 0
     else if (db_version < VERSION)
     {
