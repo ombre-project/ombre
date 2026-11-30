@@ -3487,17 +3487,21 @@ void check_block_hard_fork_version(cryptonote::network_type nettype, uint8_t hf_
   const hardfork_t *wallet_hard_forks = nettype == TESTNET ? testnet_hard_forks
     : nettype == STAGENET ? stagenet_hard_forks : mainnet_hard_forks;
 
-  wallet_is_outdated = static_cast<size_t>(hf_version) > wallet_num_hard_forks;
+  // Ombre: the tables skip versions 2 to 15, so find the block's version by value, not by position
+  size_t i = 0;
+  while (i < wallet_num_hard_forks && wallet_hard_forks[i].version < hf_version)
+    ++i;
+  wallet_is_outdated = i == wallet_num_hard_forks;
   if (wallet_is_outdated)
     return;
 
   // check block's height falls within wallet's expected range for block's given version
-  uint64_t start_height = hf_version == 1 ? 0 : wallet_hard_forks[hf_version - 1].height;
-  uint64_t end_height = static_cast<size_t>(hf_version) + 1 > wallet_num_hard_forks
+  uint64_t start_height = i == 0 ? 0 : wallet_hard_forks[i].height;
+  uint64_t end_height = i + 1 == wallet_num_hard_forks
     ? std::numeric_limits<uint64_t>::max()
-    : wallet_hard_forks[hf_version].height;
+    : wallet_hard_forks[i + 1].height;
 
-  daemon_is_outdated = height < start_height || height >= end_height;
+  daemon_is_outdated = wallet_hard_forks[i].version != hf_version || height < start_height || height >= end_height;
 }
 //----------------------------------------------------------------------------------------------------
 void wallet2::pull_and_parse_next_blocks(bool first, bool try_incremental, uint64_t start_height, uint64_t &blocks_start_height, std::list<crypto::hash> &short_chain_history, const std::vector<cryptonote::block_complete_entry> &prev_blocks, const std::vector<parsed_block> &prev_parsed_blocks, std::vector<cryptonote::block_complete_entry> &blocks, std::vector<parsed_block> &parsed_blocks, bool &last, bool &error, std::exception_ptr &exception)
@@ -13888,6 +13892,10 @@ uint64_t wallet2::get_daemon_blockchain_target_height(string &err)
 
 uint64_t wallet2::get_approximate_blockchain_height() const
 {
+  // Ombre: testnet and stagenet start and restart at any time after their fixed launch time, so the
+  // clock says nothing about their height. Count from 0; a connected daemon's height still applies.
+  if (m_nettype == TESTNET || m_nettype == STAGENET)
+    return 0;
   const size_t wallet_num_hard_forks = m_nettype == TESTNET  ? num_testnet_hard_forks
                                      : m_nettype == STAGENET ? num_stagenet_hard_forks
                                      :                         num_mainnet_hard_forks;

@@ -1,9 +1,10 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python3.15
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Builds Ombre's GENESIS_TX (src/cryptonote_config.h) from the phrase in genesis-phrase.txt. Standard library only.
+# Builds Ombre's GENESIS_TX (src/cryptonote_config.h) from the phrase in genesis-phrase.txt.
+# Standard library only; needs Python 3.15 or newer.
 #
 # Block 0 must pay exactly the height-0 reward, 10^18 // 50,000,000 = 20,000,000,000 atomic units (20 OMB),
 # because version-1 blocks require an exact coinbase. It pays that amount to an output key nobody can spend:
@@ -15,8 +16,12 @@
 #     if (y, sign) decodes to a curve point P, the key is 8*P (prime-order subgroup), unless that is the identity.
 #   label "output" gives the output key, label "txkey" gives the transaction public key.
 #
-# Usage:  uv run utils/ombre/genesis.py [path/to/genesis-phrase.txt]
-import hashlib, os, sys
+# Usage:  python3.15 utils/ombre/genesis.py [path/to/genesis-phrase.txt]
+#         (or: uv run --python 3.15 utils/ombre/genesis.py [path/to/genesis-phrase.txt])
+import sys
+if sys.version_info < (3, 15):
+    sys.exit(f"This script needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
+import hashlib, os
 
 P = 2**255 - 19
 L = 2**252 + 27742317777372353535851937790883648493
@@ -112,7 +117,7 @@ if __name__ == "__main__":
     phrase = read_phrase(path)
     hex_tx, out_key, tx_key = genesis_tx(phrase)
     print("phrase        :", phrase.decode())
-    print("reward        :", GENESIS_REWARD, "atomic units =", GENESIS_REWARD / 10**9, "OMB")
+    print("reward        :", GENESIS_REWARD, f"atomic units = {GENESIS_REWARD // 10**9}.{GENESIS_REWARD % 10**9:09d} OMB")
     print("output key    :", out_key.hex())
     print("tx public key :", tx_key.hex())
     print("GENESIS_TX    :", hex_tx)

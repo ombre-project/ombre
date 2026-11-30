@@ -45,7 +45,7 @@
 #define CURRENT_TRANSACTION_VERSION                     2
 #define CURRENT_BLOCK_MAJOR_VERSION                     1
 #define CURRENT_BLOCK_MINOR_VERSION                     0
-#define CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT              60*60*2
+#define CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT              60*10 // Ombre: 10 minutes (Monero: 2 hours)
 #define CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE             10
 
 #define BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW               60
@@ -80,12 +80,19 @@
 #define ORPHANED_BLOCKS_MAX_COUNT                       100
 
 
-#define DIFFICULTY_TARGET_V2                            120  // seconds
+#define DIFFICULTY_TARGET_V2                            60  // seconds (Ombre: 60, Monero: 120)
 #define DIFFICULTY_TARGET_V1                            60  // seconds - before first fork
 #define DIFFICULTY_WINDOW                               720 // blocks
 #define DIFFICULTY_LAG                                  15  // !!!
 #define DIFFICULTY_CUT                                  60  // timestamps to cut after sorting
 #define DIFFICULTY_BLOCKS_COUNT                         DIFFICULTY_WINDOW + DIFFICULTY_LAG
+
+// Ombre launch rules for mainnet, testnet and stagenet (regtest and test chains keep upstream rules).
+// Block 0 is the genesis block and block 1 is the claims block, mined before launch. So:
+// - blocks from OMBRE_LAUNCH_HEIGHT on must be dated at or after the network's LAUNCH_TIMESTAMP;
+// - only blocks from OMBRE_LAUNCH_HEIGHT on are difficulty inputs;
+// - blocks 1 to OMBRE_LAUNCH_HEIGHT + DIFFICULTY_BLOCKS_COUNT - 1 need at least LAUNCH_MIN_DIFFICULTY.
+#define OMBRE_LAUNCH_HEIGHT                             2
 
 
 #define CRYPTONOTE_LOCKED_TX_ALLOWED_DELTA_SECONDS_V1   DIFFICULTY_TARGET_V1 * CRYPTONOTE_LOCKED_TX_ALLOWED_DELTA_BLOCKS
@@ -239,6 +246,8 @@ namespace config
   // Block 0 pays 20 OMB to keys nobody can spend; reproduce with utils/ombre/genesis.py
   std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
   uint32_t const GENESIS_NONCE = 10000;
+  uint64_t const LAUNCH_TIMESTAMP = 4102444800; // 2100-01-01 00:00 UTC: a placeholder until the launch time is set
+  uint64_t const LAUNCH_MIN_DIFFICULTY = 60000; // a placeholder until the launch time is set
 
   // Hash domain separators
   const char HASH_KEY_BULLETPROOF_EXPONENT[] = "bulletproof";
@@ -282,6 +291,8 @@ namespace config
       } }; // Ombre testnet
     std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
     uint32_t const GENESIS_NONCE = 10001;
+    uint64_t const LAUNCH_TIMESTAMP = 1793491200; // 2026-11-01 00:00 UTC
+    uint64_t const LAUNCH_MIN_DIFFICULTY = 1000; // low, so automated tests mine quickly
   }
 
   namespace stagenet
@@ -297,6 +308,8 @@ namespace config
       } }; // Ombre stagenet
     std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
     uint32_t const GENESIS_NONCE = 10002;
+    uint64_t const LAUNCH_TIMESTAMP = 1793491200; // 2026-11-01 00:00 UTC
+    uint64_t const LAUNCH_MIN_DIFFICULTY = 60000; // about 60 s per block for one CPU at 1 kH/s
   }
 }
 
@@ -321,6 +334,8 @@ namespace cryptonote
     boost::uuids::uuid const NETWORK_ID;
     std::string const GENESIS_TX;
     uint32_t const GENESIS_NONCE;
+    uint64_t const LAUNCH_TIMESTAMP;
+    uint64_t const LAUNCH_MIN_DIFFICULTY;
   };
   inline const config_t& get_config(network_type nettype)
   {
@@ -333,7 +348,9 @@ namespace cryptonote
       ::config::ZMQ_RPC_DEFAULT_PORT,
       ::config::NETWORK_ID,
       ::config::GENESIS_TX,
-      ::config::GENESIS_NONCE
+      ::config::GENESIS_NONCE,
+      ::config::LAUNCH_TIMESTAMP,
+      ::config::LAUNCH_MIN_DIFFICULTY
     };
     static const config_t testnet = {
       ::config::testnet::CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX,
@@ -344,7 +361,9 @@ namespace cryptonote
       ::config::testnet::ZMQ_RPC_DEFAULT_PORT,
       ::config::testnet::NETWORK_ID,
       ::config::testnet::GENESIS_TX,
-      ::config::testnet::GENESIS_NONCE
+      ::config::testnet::GENESIS_NONCE,
+      ::config::testnet::LAUNCH_TIMESTAMP,
+      ::config::testnet::LAUNCH_MIN_DIFFICULTY
     };
     static const config_t stagenet = {
       ::config::stagenet::CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX,
@@ -355,7 +374,9 @@ namespace cryptonote
       ::config::stagenet::ZMQ_RPC_DEFAULT_PORT,
       ::config::stagenet::NETWORK_ID,
       ::config::stagenet::GENESIS_TX,
-      ::config::stagenet::GENESIS_NONCE
+      ::config::stagenet::GENESIS_NONCE,
+      ::config::stagenet::LAUNCH_TIMESTAMP,
+      ::config::stagenet::LAUNCH_MIN_DIFFICULTY
     };
     switch (nettype)
     {

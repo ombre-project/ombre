@@ -1547,6 +1547,31 @@ namespace cryptonote
     bool check_block_timestamp_main_chain(const block& b, uint64_t* median_ts_out = nullptr) const;
 
     /**
+     * @brief Ombre: checks that a block from OMBRE_LAUNCH_HEIGHT on is not dated before the launch time
+     *
+     * @param b the block to be checked
+     * @param height the block's height
+     *
+     * @return true unless the block is dated before its network's LAUNCH_TIMESTAMP
+     */
+    bool check_block_launch_time(const block& b, uint64_t height) const;
+
+    /**
+     * @brief Ombre: the first height whose blocks are difficulty inputs
+     */
+    uint64_t first_difficulty_height() const;
+
+    /**
+     * @brief Ombre: raises a block's difficulty to its network's LAUNCH_MIN_DIFFICULTY where that applies
+     *
+     * @param diff the difficulty from next_difficulty
+     * @param height the height of the block the difficulty is for
+     *
+     * @return the difficulty to use
+     */
+    difficulty_type with_launch_min_difficulty(difficulty_type diff, uint64_t height) const;
+
+    /**
      * @brief checks a block's timestamp
      *
      * If the block is not more recent than the median of the recent

@@ -905,8 +905,8 @@ difficulty_type Blockchain::get_difficulty_for_next_block()
   else
   {
     uint64_t offset = height - std::min <uint64_t> (height, static_cast<uint64_t>(DIFFICULTY_BLOCKS_COUNT));
-    if (offset == 0)
-      ++offset;
+    if (offset < first_difficulty_height())
+      offset = first_difficulty_height(); // Ombre: upstream skipped only the genesis block
 
     timestamps.clear();
     difficulties.clear();
@@ -926,7 +926,7 @@ difficulty_type Blockchain::get_difficulty_for_next_block()
     m_difficulties = difficulties;
   }
   size_t target = get_difficulty_target();
-  difficulty_type diff = next_difficulty(timestamps, difficulties, target);
+  difficulty_type diff = with_launch_min_difficulty(next_difficulty(timestamps, difficulties, target), height);
 
   CRITICAL_REGION_LOCAL1(m_difficulty_lock);
   m_difficulty_for_next_block_top_hash = top_hash;
@@ -965,24 +965,26 @@ size_t Blockchain::recalculate_difficulties(boost::optional<uint64_t> start_heig
   std::vector<difficulty_type> difficulties;
   timestamps.reserve(DIFFICULTY_BLOCKS_COUNT + 1);
   difficulties.reserve(DIFFICULTY_BLOCKS_COUNT + 1);
-  if (start_height > 1)
+  const uint64_t first_height = first_difficulty_height();
+  if (start_height > first_height)
   {
     for (uint64_t i = 0; i < DIFFICULTY_BLOCKS_COUNT; ++i)
     {
       uint64_t height = start_height - 1 - i;
-      if (height == 0)
+      if (height < first_height)
         break;
       timestamps.insert(timestamps.begin(), m_db->get_block_timestamp(height));
       difficulties.insert(difficulties.begin(), m_db->get_block_cumulative_difficulty(height));
     }
   }
-  difficulty_type last_cum_diff = start_height <= 1 ? start_height : difficulties.back();
+  // Ombre: read the previous cumulative difficulty from the database, since the window above can be empty
+  difficulty_type last_cum_diff = start_height == 0 ? 0 : m_db->get_block_cumulative_difficulty(start_height - 1);
   uint64_t drift_start_height = 0;
   std::vector<difficulty_type> new_cumulative_difficulties;
   for (uint64_t height = start_height; height <= top_height; ++height)
   {
     size_t target = get_ideal_hard_fork_version(height) < 2 ? DIFFICULTY_TARGET_V1 : DIFFICULTY_TARGET_V2;
-    difficulty_type recalculated_diff = next_difficulty(timestamps, difficulties, target);
+    difficulty_type recalculated_diff = with_launch_min_difficulty(next_difficulty(timestamps, difficulties, target), height);
 
     boost::multiprecision::uint256_t recalculated_cum_diff_256 = boost::multiprecision::uint256_t(recalculated_diff) + last_cum_diff;
     CHECK_AND_ASSERT_THROW_MES(recalculated_cum_diff_256 <= std::numeric_limits<difficulty_type>::max(), "Difficulty overflow!");
@@ -1005,7 +1007,7 @@ size_t Blockchain::recalculate_difficulties(boost::optional<uint64_t> start_heig
         LOG_ERROR(boost::format("%llu / %llu (%.1f%%)") % height % top_height % (100 * (height - drift_start_height) / float(top_height - drift_start_height)));
     }
 
-    if (height > 0)
+    if (height >= first_height)
     {
       timestamps.push_back(m_db->get_block_timestamp(height));
       difficulties.push_back(recalculated_cum_diff);
@@ -1245,8 +1247,8 @@ difficulty_type Blockchain::get_next_difficulty_for_alternative_chain(const std:
     main_chain_count = std::min(main_chain_count, main_chain_stop_offset);
     size_t main_chain_start_offset = main_chain_stop_offset - main_chain_count;
 
-    if(!main_chain_start_offset)
-      ++main_chain_start_offset; //skip genesis block
+    if (main_chain_start_offset < first_difficulty_height())
+      main_chain_start_offset = first_difficulty_height(); // Ombre: upstream skipped only the genesis block
 
     // get difficulties and timestamps from relevant main chain blocks
     for(; main_chain_start_offset < main_chain_stop_offset; ++main_chain_start_offset)
@@ -1260,6 +1262,8 @@ difficulty_type Blockchain::get_next_difficulty_for_alternative_chain(const std:
 
     for (const auto &bei : alt_chain)
     {
+      if (bei.height < first_difficulty_height())
+        continue; // Ombre: the alt chain forks below the first difficulty height
       timestamps.push_back(bei.bl.timestamp);
       cumulative_difficulties.push_back(bei.cumulative_difficulty);
     }
@@ -1275,19 +1279,24 @@ difficulty_type Blockchain::get_next_difficulty_for_alternative_chain(const std:
     // get difficulties and timestamps from most recent blocks in alt chain
     for (const auto &bei: boost::adaptors::reverse(alt_chain))
     {
+      if (bei.height < first_difficulty_height())
+        break; // Ombre: the rest of the alt chain is below the first difficulty height
       timestamps[max_i - count] = bei.bl.timestamp;
       cumulative_difficulties[max_i - count] = bei.cumulative_difficulty;
       count++;
       if(count >= DIFFICULTY_BLOCKS_COUNT)
         break;
     }
+    // Ombre: drop the entries left empty when the loop above stopped early
+    timestamps.erase(timestamps.begin(), timestamps.end() - count);
+    cumulative_difficulties.erase(cumulative_difficulties.begin(), cumulative_difficulties.end() - count);
   }
 
   // FIXME: This will fail if fork activation heights are subject to voting
   size_t target = get_ideal_hard_fork_version(bei.height) < 2 ? DIFFICULTY_TARGET_V1 : DIFFICULTY_TARGET_V2;
 
   // calculate the difficulty target for the block and return it
-  return next_difficulty(timestamps, cumulative_difficulties, target);
+  return with_launch_min_difficulty(next_difficulty(timestamps, cumulative_difficulties, target), bei.height);
 }
 //------------------------------------------------------------------
 // This function does a sanity check on basic things that all miner
@@ -1921,6 +1930,12 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
     if(!check_block_timestamp(timestamps, b))
     {
       MERROR_VER("Block with id: " << id << std::endl << " for alternative chain, has invalid timestamp: " << b.timestamp);
+      bvc.m_verifivation_failed = true;
+      return false;
+    }
+
+    if (!check_block_launch_time(b, bei.height))
+    {
       bvc.m_verifivation_failed = true;
       return false;
     }
@@ -3974,7 +3989,7 @@ bool Blockchain::check_block_timestamp(std::vector<uint64_t>& timestamps, const 
   if(b.timestamp > (uint64_t)time(NULL) + CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT)
   {
     MERROR_VER("Timestamp of block with id: " << get_block_hash(b) << ", "
-      << b.timestamp << ", bigger than local time + 2 hours");
+      << b.timestamp << ", bigger than local time + 10 minutes");
     return false;
   }
 
@@ -4022,6 +4037,36 @@ bool Blockchain::check_block_timestamp_main_chain(const block& b, uint64_t* medi
   }
 
   return check_block_timestamp(timestamps, b, median_ts_out);
+}
+//------------------------------------------------------------------
+// Ombre: on real networks, blocks from OMBRE_LAUNCH_HEIGHT on must be dated at or after the launch time
+bool Blockchain::check_block_launch_time(const block& b, uint64_t height) const
+{
+  if (m_nettype == FAKECHAIN || height < OMBRE_LAUNCH_HEIGHT)
+    return true;
+  const uint64_t launch_timestamp = get_config(m_nettype).LAUNCH_TIMESTAMP;
+  if (b.timestamp >= launch_timestamp)
+    return true;
+  MERROR_VER("Timestamp of block with id: " << get_block_hash(b) << ", " << b.timestamp
+    << ", is before the launch time " << launch_timestamp << " at height " << height);
+  return false;
+}
+//------------------------------------------------------------------
+// Ombre: upstream leaves only the genesis block out of the difficulty inputs. On real networks,
+// block 1 (the claims block, mined before launch) is left out too.
+uint64_t Blockchain::first_difficulty_height() const
+{
+  return m_nettype == FAKECHAIN ? 1 : OMBRE_LAUNCH_HEIGHT;
+}
+//------------------------------------------------------------------
+// Ombre: on real networks, blocks 1 to OMBRE_LAUNCH_HEIGHT + DIFFICULTY_BLOCKS_COUNT - 1 need at least
+// the network's LAUNCH_MIN_DIFFICULTY. A difficulty of 0 (overflow) is passed through unchanged.
+difficulty_type Blockchain::with_launch_min_difficulty(difficulty_type diff, uint64_t height) const
+{
+  if (m_nettype == FAKECHAIN || height == 0 || height >= OMBRE_LAUNCH_HEIGHT + DIFFICULTY_BLOCKS_COUNT || diff == 0)
+    return diff;
+  const difficulty_type min_diff = get_config(m_nettype).LAUNCH_MIN_DIFFICULTY;
+  return diff < min_diff ? min_diff : diff;
 }
 //------------------------------------------------------------------
 bool Blockchain::flush_txes_from_pool(const std::vector<crypto::hash> &txids)
@@ -4101,6 +4146,12 @@ leave:
   if(!check_block_timestamp_main_chain(bl))
   {
     MERROR_VER("Block with id: " << id << std::endl << "has invalid timestamp: " << bl.timestamp);
+    bvc.m_verifivation_failed = true;
+    goto leave;
+  }
+
+  if (!check_block_launch_time(bl, blockchain_height))
+  {
     bvc.m_verifivation_failed = true;
     goto leave;
   }
