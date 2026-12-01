@@ -39,7 +39,7 @@
 namespace cryptonote
 {
 
-bool tx_sanity_check(const cryptonote::blobdata &tx_blob, uint64_t rct_outs_available)
+bool tx_sanity_check(const cryptonote::blobdata &tx_blob, uint64_t rct_outs_available, uint64_t blockchain_height)
 {
   cryptonote::transaction tx;
 
@@ -70,10 +70,10 @@ bool tx_sanity_check(const cryptonote::blobdata &tx_blob, uint64_t rct_outs_avai
     n_indices += in_to_key.key_offsets.size();
   }
 
-  return tx_sanity_check(rct_indices, n_indices, rct_outs_available);
+  return tx_sanity_check(rct_indices, n_indices, rct_outs_available, blockchain_height);
 }
 
-bool tx_sanity_check(const std::set<uint64_t> &rct_indices, size_t n_indices, uint64_t rct_outs_available)
+bool tx_sanity_check(const std::set<uint64_t> &rct_indices, size_t n_indices, uint64_t rct_outs_available, uint64_t blockchain_height)
 {
   if (n_indices <= 10)
   {
@@ -88,6 +88,13 @@ bool tx_sanity_check(const std::set<uint64_t> &rct_indices, size_t n_indices, ui
   {
     MERROR("amount of unique indices is too low (amount of rct indices is " << rct_indices.size() << ", out of total " << n_indices << "indices.");
     return false;
+  }
+
+  // Ombre: see TX_SANITY_MEDIAN_MIN_HEIGHT
+  if (blockchain_height < TX_SANITY_MEDIAN_MIN_HEIGHT)
+  {
+    MDEBUG("blockchain height is only " << blockchain_height << ", not checking the median offset");
+    return true;
   }
 
   std::vector<uint64_t> offsets(rct_indices.begin(), rct_indices.end());

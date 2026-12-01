@@ -9445,7 +9445,11 @@ void wallet2::get_outs(std::vector<std::vector<tools::wallet2::get_outs_entry>> 
       return;
 
     const auto unique = outs_unique(outs);
-    if (tx_sanity_check(unique.first, unique.second, rct_offsets.empty() ? 0 : rct_offsets.back()))
+    // Ombre: the chain's height for tx_sanity_check. The output distribution starts at block 1, so its length is
+    // the height minus one; the wallet's own chain length keeps a daemon that serves a short distribution from
+    // switching the median-offset rule back off once the chain is older than 4 days.
+    const uint64_t blockchain_height = std::max<uint64_t>(get_blockchain_current_height(), rct_offsets.size());
+    if (tx_sanity_check(unique.first, unique.second, rct_offsets.empty() ? 0 : rct_offsets.back(), blockchain_height))
     {
       return;
     }

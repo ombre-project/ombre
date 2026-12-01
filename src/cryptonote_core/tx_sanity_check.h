@@ -26,11 +26,22 @@
 // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+#pragma once
+
+#include <cstdint>
 #include <set>
 #include "cryptonote_basic/blobdatatype.h"
+#include "cryptonote_config.h"
 
 namespace cryptonote
 {
-  bool tx_sanity_check(const cryptonote::blobdata &tx_blob, uint64_t rct_outs_available);
-  bool tx_sanity_check(const std::set<uint64_t> &rct_indices, size_t n_indices, uint64_t rct_outs_available);
+  // Ombre: during the chain's first 4 days, a ring's median member need not be among the newest 40% of RingCT
+  // outputs; the other rules apply as before. Wallets pick decoys by output age, and on a young chain most picks
+  // fall on its oldest outputs, block 1's claims above all, so from 10,000 RingCT outputs on that rule would
+  // refuse many honest spends right after launch.
+  constexpr uint64_t TX_SANITY_MEDIAN_MIN_HEIGHT = 4 * 24 * 60 * 60 / DIFFICULTY_TARGET_V2;   // 5,760 blocks
+
+  // blockchain_height: the number of blocks in the chain whose outputs the rings use
+  bool tx_sanity_check(const cryptonote::blobdata &tx_blob, uint64_t rct_outs_available, uint64_t blockchain_height);
+  bool tx_sanity_check(const std::set<uint64_t> &rct_indices, size_t n_indices, uint64_t rct_outs_available, uint64_t blockchain_height);
 }
