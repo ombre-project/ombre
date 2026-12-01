@@ -1305,6 +1305,7 @@ difficulty_type Blockchain::get_next_difficulty_for_alternative_chain(const std:
 //   correct miner tx unlock time
 //   a non-overflowing tx amount (dubious necessity on this check)
 //   valid output types
+//   Ombre: block 1 carrying exactly the claims transaction, where the network has one
 bool Blockchain::prevalidate_miner_transaction(const block& b, uint64_t height, uint8_t hf_version)
 {
   LOG_PRINT_L3("Blockchain::" << __func__);
@@ -1335,6 +1336,26 @@ bool Blockchain::prevalidate_miner_transaction(const block& b, uint64_t height, 
 
   CHECK_AND_ASSERT_MES(check_output_types(b.miner_tx, hf_version), false, "miner transaction has invalid output type(s) in block " << get_block_hash(b));
 
+  // Ombre: where the network has a claims transaction, block 1 carries exactly it and no other transaction.
+  // This runs for the main chain and for side chains, before a block is stored.
+  crypto::hash claims_tx_hash;
+  if (height == OMBRE_CLAIMS_BLOCK_HEIGHT && get_claims_tx_hash(claims_tx_hash))
+  {
+    const crypto::hash miner_tx_hash = get_transaction_hash(b.miner_tx);
+    if (miner_tx_hash != claims_tx_hash)
+    {
+      MERROR_VER("Block " << get_block_hash(b) << " at height " << height << " does not carry the claims transaction: its miner transaction is "
+        << miner_tx_hash << ", expected " << claims_tx_hash);
+      return false;
+    }
+    if (!b.tx_hashes.empty())
+    {
+      MERROR_VER("Block " << get_block_hash(b) << " at height " << height << " has " << b.tx_hashes.size()
+        << " transaction(s) besides the claims transaction");
+      return false;
+    }
+  }
+
   return true;
 }
 //------------------------------------------------------------------
@@ -1355,6 +1376,25 @@ bool Blockchain::validate_miner_transaction(const block& b, size_t cumulative_bl
         return false;
       }
     }
+  }
+
+  // Ombre: the claims block's outputs are its whole reward: no emission formula, and no size penalty up to
+  // OMBRE_CLAIMS_BLOCK_MAX_WEIGHT. prevalidate_miner_transaction has matched its hash and checked for overflow.
+  crypto::hash claims_tx_hash;
+  if (boost::get<txin_gen>(b.miner_tx.vin[0]).height == OMBRE_CLAIMS_BLOCK_HEIGHT && get_claims_tx_hash(claims_tx_hash))
+  {
+    if (cumulative_block_weight > OMBRE_CLAIMS_BLOCK_MAX_WEIGHT)
+    {
+      MERROR_VER("claims block weight " << cumulative_block_weight << " is bigger than " << OMBRE_CLAIMS_BLOCK_MAX_WEIGHT);
+      return false;
+    }
+    if (already_generated_coins > MONEY_SUPPLY || money_in_use > MONEY_SUPPLY - already_generated_coins)
+    {
+      MERROR_VER("claims block pays " << print_money(money_in_use) << ", more than the money supply has left");
+      return false;
+    }
+    base_reward = money_in_use;
+    return true;
   }
 
   uint64_t median_weight;
@@ -4067,6 +4107,18 @@ difficulty_type Blockchain::with_launch_min_difficulty(difficulty_type diff, uin
     return diff;
   const difficulty_type min_diff = get_config(m_nettype).LAUNCH_MIN_DIFFICULTY;
   return diff < min_diff ? min_diff : diff;
+}
+//------------------------------------------------------------------
+// Ombre: regtest (FAKECHAIN) uses mainnet's configuration, so it is left out by name: it keeps upstream rules
+bool Blockchain::get_claims_tx_hash(crypto::hash &hash) const
+{
+  if (m_nettype == FAKECHAIN)
+    return false;
+  const std::string &hex = get_config(m_nettype).BLOCK1_CLAIMS_TX_HASH;
+  if (hex.empty())
+    return false;
+  CHECK_AND_ASSERT_THROW_MES(epee::string_tools::hex_to_pod(hex, hash), "invalid BLOCK1_CLAIMS_TX_HASH: " << hex);
+  return true;
 }
 //------------------------------------------------------------------
 bool Blockchain::flush_txes_from_pool(const std::vector<crypto::hash> &txids)

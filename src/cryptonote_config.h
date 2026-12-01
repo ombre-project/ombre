@@ -93,6 +93,11 @@
 // - only blocks from OMBRE_LAUNCH_HEIGHT on are difficulty inputs;
 // - blocks 1 to OMBRE_LAUNCH_HEIGHT + DIFFICULTY_BLOCKS_COUNT - 1 need at least LAUNCH_MIN_DIFFICULTY.
 #define OMBRE_LAUNCH_HEIGHT                             2
+// Ombre claims block: where a network's BLOCK1_CLAIMS_TX_HASH is set, block 1 must carry exactly that miner
+// transaction, which pays the frozen claims manifest (built by utils/ombre/block1.py), and no other transaction.
+// Its outputs are its whole reward: no emission formula, and no size penalty up to OMBRE_CLAIMS_BLOCK_MAX_WEIGHT.
+#define OMBRE_CLAIMS_BLOCK_HEIGHT                       1
+#define OMBRE_CLAIMS_BLOCK_MAX_WEIGHT                   (2 * CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V5)
 
 
 #define CRYPTONOTE_LOCKED_TX_ALLOWED_DELTA_SECONDS_V1   DIFFICULTY_TARGET_V1 * CRYPTONOTE_LOCKED_TX_ALLOWED_DELTA_BLOCKS
@@ -248,6 +253,8 @@ namespace config
   uint32_t const GENESIS_NONCE = 10000;
   uint64_t const LAUNCH_TIMESTAMP = 4102444800; // 2100-01-01 00:00 UTC: a placeholder until the launch time is set
   uint64_t const LAUNCH_MIN_DIFFICULTY = 60000; // a placeholder until the launch time is set
+  // Hash of block 1's claims transaction; empty: block 1 is an ordinary block (set in Phase 5)
+  std::string const BLOCK1_CLAIMS_TX_HASH = "";
 
   // Hash domain separators
   const char HASH_KEY_BULLETPROOF_EXPONENT[] = "bulletproof";
@@ -293,6 +300,8 @@ namespace config
     uint32_t const GENESIS_NONCE = 10001;
     uint64_t const LAUNCH_TIMESTAMP = 1793491200; // 2026-11-01 00:00 UTC
     uint64_t const LAUNCH_MIN_DIFFICULTY = 1000; // low, so automated tests mine quickly
+    // The synthetic test claims: 9,004 claims, 4 of them to test wallets (utils/ombre/block1.py synthetic-testnet)
+    std::string const BLOCK1_CLAIMS_TX_HASH = "eb452d82098722d04313a8050b95706ad4c0db43c81eee001f0502432ba49657";
   }
 
   namespace stagenet
@@ -310,6 +319,7 @@ namespace config
     uint32_t const GENESIS_NONCE = 10002;
     uint64_t const LAUNCH_TIMESTAMP = 1793491200; // 2026-11-01 00:00 UTC
     uint64_t const LAUNCH_MIN_DIFFICULTY = 60000; // about 60 s per block for one CPU at 1 kH/s
+    std::string const BLOCK1_CLAIMS_TX_HASH = ""; // empty: block 1 is an ordinary block (set for the Phase 5 rehearsal)
   }
 }
 
@@ -336,6 +346,7 @@ namespace cryptonote
     uint32_t const GENESIS_NONCE;
     uint64_t const LAUNCH_TIMESTAMP;
     uint64_t const LAUNCH_MIN_DIFFICULTY;
+    std::string const BLOCK1_CLAIMS_TX_HASH;
   };
   inline const config_t& get_config(network_type nettype)
   {
@@ -350,7 +361,8 @@ namespace cryptonote
       ::config::GENESIS_TX,
       ::config::GENESIS_NONCE,
       ::config::LAUNCH_TIMESTAMP,
-      ::config::LAUNCH_MIN_DIFFICULTY
+      ::config::LAUNCH_MIN_DIFFICULTY,
+      ::config::BLOCK1_CLAIMS_TX_HASH
     };
     static const config_t testnet = {
       ::config::testnet::CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX,
@@ -363,7 +375,8 @@ namespace cryptonote
       ::config::testnet::GENESIS_TX,
       ::config::testnet::GENESIS_NONCE,
       ::config::testnet::LAUNCH_TIMESTAMP,
-      ::config::testnet::LAUNCH_MIN_DIFFICULTY
+      ::config::testnet::LAUNCH_MIN_DIFFICULTY,
+      ::config::testnet::BLOCK1_CLAIMS_TX_HASH
     };
     static const config_t stagenet = {
       ::config::stagenet::CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX,
@@ -376,7 +389,8 @@ namespace cryptonote
       ::config::stagenet::GENESIS_TX,
       ::config::stagenet::GENESIS_NONCE,
       ::config::stagenet::LAUNCH_TIMESTAMP,
-      ::config::stagenet::LAUNCH_MIN_DIFFICULTY
+      ::config::stagenet::LAUNCH_MIN_DIFFICULTY,
+      ::config::stagenet::BLOCK1_CLAIMS_TX_HASH
     };
     switch (nettype)
     {

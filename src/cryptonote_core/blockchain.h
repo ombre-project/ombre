@@ -1572,6 +1572,15 @@ namespace cryptonote
     difficulty_type with_launch_min_difficulty(difficulty_type diff, uint64_t height) const;
 
     /**
+     * @brief Ombre: the claims transaction that block 1 must carry on this network
+     *
+     * @param hash return-by-reference the transaction's hash
+     *
+     * @return false on FAKECHAIN and on networks whose BLOCK1_CLAIMS_TX_HASH is empty
+     */
+    bool get_claims_tx_hash(crypto::hash &hash) const;
+
+    /**
      * @brief checks a block's timestamp
      *
      * If the block is not more recent than the median of the recent
