@@ -1,0 +1,20 @@
+[Unit]
+Description=Ombre Full Node
+After=network-online.target
+
+[Service]
+User=ombre
+Group=ombre
+WorkingDirectory=~
+StateDirectory=ombre
+LogsDirectory=ombre
+
+Type=simple
+ExecStart=/usr/bin/ombred --config-file /etc/ombred.conf --non-interactive
+StandardOutput=null
+StandardError=null
+
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

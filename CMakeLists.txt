@@ -581,7 +581,7 @@ if (WIN32)
   list(APPEND OPENSSL_LIBRARIES ws2_32 crypt32)
 endif()
 
-find_package(HIDAPI)
+# Ombre: HIDAPI is not used. Its only user was Ledger support, which is off (see src/device/device.hpp).
 
 add_definition_if_library_exists(c memset_s "string.h" HAVE_MEMSET_S)
 add_definition_if_library_exists(c explicit_bzero "strings.h" HAVE_EXPLICIT_BZERO)
@@ -678,7 +678,7 @@ if (HIDAPI_FOUND)
   include_directories(${HIDAPI_INCLUDE_DIR})
   link_directories(${LIBHIDAPI_LIBRARY_DIRS})
 else()
-  message(STATUS "Could not find HIDAPI")
+  message(STATUS "HIDAPI not used: no hardware wallet support")
 endif()
 
 # Trezor support check

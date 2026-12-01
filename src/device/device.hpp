@@ -35,9 +35,10 @@
 #include "cryptonote_config.h"
 
 
-#ifndef USE_DEVICE_LEDGER
-#define USE_DEVICE_LEDGER 1
-#endif
+// Ombre: no Ledger support. The Monero Ledger app shows Monero addresses and XMR amounts with 12 decimals,
+// so it cannot confirm Ombre transactions.
+#undef  USE_DEVICE_LEDGER
+#define USE_DEVICE_LEDGER 0
 
 #if !defined(HAVE_HIDAPI) 
 #undef  USE_DEVICE_LEDGER
