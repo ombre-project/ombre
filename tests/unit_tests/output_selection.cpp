@@ -117,7 +117,9 @@ TEST(select_outputs, gamma)
   const size_t n_blocks = (300000ULL * 120) / DIFFICULTY_TARGET_V2;
   MKOFFSETS(n_blocks, 1);
   tools::gamma_picker picker(offsets);
-  std::vector<double> ages(100000);
+  // 1,000,000 picks, not upstream's 100,000: the median of 100,000 has a standard error of about 1,200 s, and its
+  // expected value, about 1.332 days, is only 2.3 of them above 1.3 days, so about one run in 100 failed
+  std::vector<double> ages(1000000);
   double age_scale = (double)DIFFICULTY_TARGET_V2 * (offsets.size() / (double)n_outs);
   for (size_t i = 0; i < ages.size(); )
   {
