@@ -37,9 +37,10 @@
 
 TEST(AddressFromTXT, Success)
 {
-  std::string addr = "46BeWrHpwXmHDpDEUmZBWZfoQpdc6HaERCNmx1pEYL2rAcuwufPN9rXHHtyUA4QVy66qeFQkn6sfK8aHYjA3jk3o1Bv16em";
+  // the mainnet address whose spend and view secret keys are 1 and 2: it belongs to nobody
+  std::string addr = "2EG1Nnk5sS5J8QgRfFWTzmJ8QgRfFWTzmJ8QgRfFWTzmJCAof7pyUai3Q68xyoie3ASK9sBTXNue95yhG7PE7RLs4szKX9z";
 
-  std::string txtr = "oa1:xmr";
+  std::string txtr = "oa1:omb";
   txtr += " recipient_address=";
   txtr += addr;
   txtr += ";";
@@ -58,7 +59,7 @@ TEST(AddressFromTXT, Success)
 
   EXPECT_STREQ(addr.c_str(), res.c_str());
 
-  std::string txtr3 = "foobar oa1:xmr tx_description=\"Donation for Monero Development Fund\"; ";
+  std::string txtr3 = "foobar oa1:omb tx_description=\"Ombre OpenAlias test\"; ";
   txtr3 += "recipient_address=";
   txtr3 += addr;
   txtr3 += "; foobar";
@@ -70,7 +71,7 @@ TEST(AddressFromTXT, Success)
 
 TEST(AddressFromTXT, Failure)
 {
-  std::string txtr = "oa1:xmr recipient_address=not a real address";
+  std::string txtr = "oa1:omb recipient_address=not a real address";
 
   std::string res = tools::dns_utils::address_from_txt_record(txtr);
 
@@ -80,29 +81,10 @@ TEST(AddressFromTXT, Failure)
 
   res = tools::dns_utils::address_from_txt_record(txtr);
   ASSERT_STREQ("", res.c_str());
-}
 
-TEST(AddressFromURL, Success)
-{
-  const std::string addr = MONERO_DONATION_ADDR;
-  
-  bool dnssec_result = false;
-
-  std::vector<std::string> addresses = tools::dns_utils::addresses_from_url("donate.getmonero.org", dnssec_result);
-
-  EXPECT_EQ(1, addresses.size());
-  if (addresses.size() == 1)
-  {
-    EXPECT_STREQ(addr.c_str(), addresses[0].c_str());
-  }
-
-  // OpenAlias address with an @ instead of first .
-  addresses = tools::dns_utils::addresses_from_url("donate@getmonero.org", dnssec_result);
-  EXPECT_EQ(1, addresses.size());
-  if (addresses.size() == 1)
-  {
-    EXPECT_STREQ(addr.c_str(), addresses[0].c_str());
-  }
+  std::string xmr_txtr = "oa1:xmr recipient_address=2EG1Nnk5sS5J8QgRfFWTzmJ8QgRfFWTzmJ8QgRfFWTzmJCAof7pyUai3Q68xyoie3ASK9sBTXNue95yhG7PE7RLs4szKX9z;";
+  res = tools::dns_utils::address_from_txt_record(xmr_txtr);
+  ASSERT_STREQ("", res.c_str());
 }
 
 TEST(AddressFromURL, Failure)

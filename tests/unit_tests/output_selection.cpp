@@ -113,10 +113,12 @@ TEST(select_outputs, gamma)
 {
   std::vector<uint64_t> offsets;
 
-  MKOFFSETS(300000, 1);
+  // upstream's 300,000 blocks of 120 s, about 416 days of chain, in Ombre's blocks
+  const size_t n_blocks = (300000ULL * 120) / DIFFICULTY_TARGET_V2;
+  MKOFFSETS(n_blocks, 1);
   tools::gamma_picker picker(offsets);
   std::vector<double> ages(100000);
-  double age_scale = 120. * (offsets.size() / (double)n_outs);
+  double age_scale = (double)DIFFICULTY_TARGET_V2 * (offsets.size() / (double)n_outs);
   for (size_t i = 0; i < ages.size(); )
   {
     uint64_t o = picker.pick();
@@ -124,7 +126,7 @@ TEST(select_outputs, gamma)
       continue;
     ages[i] = (n_outs - 1 - o) * age_scale;
     ASSERT_GE(ages[i], 0);
-    ASSERT_LE(ages[i], offsets.size() * 120);
+    ASSERT_LE(ages[i], offsets.size() * DIFFICULTY_TARGET_V2);
     ++i;
   }
   double median = epee::misc_utils::median(ages);
