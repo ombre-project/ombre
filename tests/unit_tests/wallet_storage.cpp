@@ -36,8 +36,9 @@
 using namespace boost::filesystem;
 using namespace epee::file_io_utils;
 
+// upstream's test wallet, converted for Ombre: its keys give this address with Ombre's mainnet prefix 7
 static constexpr const char WALLET_00fd416a_PRIMARY_ADDRESS[] =
-    "45p2SngJAPSJbqSiUvYfS3BfhEdxZmv8pDt25oW1LzxrZv9Uq6ARagiFViMGUE3gJk5VPWingCXVf1p2tyAy6SUeSHPhbve";
+    "2F6dHufsUSkJbqSiUvYfS3BfhEdxZmv8pDt25oW1LzxrZv9Uq6ARagiFViMGUE3gJk5VPWingCXVf1p2tyAy6SUeSJGeChS";
 
 TEST(wallet_storage, store_to_file2file)
 {
