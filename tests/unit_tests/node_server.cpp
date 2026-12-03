@@ -1337,7 +1337,7 @@ TEST(node_server, race_condition)
     shared_state_ptr shared_state = std::make_shared<shared_state_t>();
     shared_state->set_handler(new command_handler_t, &command_handler_t::destroy);
     connection_ptr conn{new connection_t(io_context, shared_state, {}, {})};
-    endpoint_t endpoint(boost::asio::ip::make_address("127.0.0.1"), 48080);
+    endpoint_t endpoint(boost::asio::ip::make_address("127.0.0.2"), 48080);
     conn->socket().connect(endpoint);
     conn->socket().set_option(boost::asio::ip::tcp::socket::reuse_address(true));
     conn->start({}, {});
@@ -1385,12 +1385,14 @@ TEST(node_server, race_condition)
       options_t options;
       boost::program_options::store(
         boost::program_options::command_line_parser({
-          "--p2p-bind-ip=127.0.0.1",
+          // not 127.0.0.1: Linux also gives port 48080 to outgoing connections, and after an earlier
+          // test closes such a connection, 127.0.0.1:48080 stays taken for 60 s (see bind_same_p2p_port)
+          "--p2p-bind-ip=127.0.0.2",
           "--p2p-bind-port=48080",
           "--out-peers=0",
           "--data-dir",
           dir.string(),
-          "--add-exclusive-node=127.0.0.1:48080",
+          "--add-exclusive-node=127.0.0.2:48080",
           "--check-updates=disabled",
           "--disable-dns-checkpoints",
         }).options([]{
