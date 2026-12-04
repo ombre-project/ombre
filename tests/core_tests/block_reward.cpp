@@ -247,11 +247,13 @@ bool gen_block_reward::check_block_rewards(cryptonote::core& /*c*/, size_t /*ev_
   DEFINE_TESTS_ERROR_CONTEXT("gen_block_reward_without_txs::check_block_rewards");
 
   std::array<uint64_t, 7> blk_rewards;
-  blk_rewards[0] = MONEY_SUPPLY >> EMISSION_SPEED_FACTOR_PER_MINUTE;
+  // Ombre's block rewards, as get_block_reward computes them: (MONEY_SUPPLY - the coins generated before) /
+  // OMBRE_EMISSION_DIVISOR, from 20 OMB (upstream's shift right by EMISSION_SPEED_FACTOR_PER_MINUTE instead)
+  blk_rewards[0] = MONEY_SUPPLY / OMBRE_EMISSION_DIVISOR;
   uint64_t cumulative_reward = blk_rewards[0];
   for (size_t i = 1; i < blk_rewards.size(); ++i)
   {
-    blk_rewards[i] = (MONEY_SUPPLY - cumulative_reward) >> EMISSION_SPEED_FACTOR_PER_MINUTE;
+    blk_rewards[i] = (MONEY_SUPPLY - cumulative_reward) / OMBRE_EMISSION_DIVISOR;
     cumulative_reward += blk_rewards[i];
   }
 
