@@ -37,9 +37,9 @@ from framework.wallet import Wallet
 import random
 
 SEED = 'velvet lymph giddy number token physics poetry unquoted nibs useful sabotage limits benches lifestyle eden nitrogen anvil fewest avoid batch vials washing fences goat unquoted'
-STANDARD_ADDRESS = '42ey1afDFnn4886T7196doS9GPMzexD9gXpsZJDwVjeRVdFCSoHnv7KPbBeGpzJBzHRCAs9UxqeoyFQMYbqSWYTfJJQAWDm'
-SUBADDRESS = '84QRUYawRNrU3NN1VpFRndSukeyEb3Xpv8qZjjsoJZnTYpDYceuUTpog13D7qPxpviS7J29bSgSkR11hFFoXWk2yNdsR9WF'
-SUBADDRESS2 = '85M4M1RVRcoEeC8sdSxN1ef6GhQYChSfKPWkB4FLKYJiSWuMXXT4Ewv8BHCRzSJB4ZYvXUcFxN4DPcVu6uwoPNRvQ1QwaXB'
+STANDARD_ADDRESS = '2BwZrhenZr64886T7196doS9GPMzexD9gXpsZJDwVjeRVdFCSoHnv7KPbBeGpzJBzHRCAs9UxqeoyFQMYbqSWYTfJHDQ7xP'
+SUBADDRESS = '3D4v58qdncrU3NN1VpFRndSukeyEb3Xpv8qZjjsoJZnTYpDYceuUTpog13D7qPxpviS7J29bSgSkR11hFFoXWk2yNbCLEWM'
+SUBADDRESS2 = '3E1YwbgBnroEeC8sdSxN1ef6GhQYChSfKPWkB4FLKYJiSWuMXXT4Ewv8BHCRzSJB4ZYvXUcFxN4DPcVu6uwoPNRvPxhNvbd'
 
 class ColdSigningTest():
     def run_test(self):
@@ -141,7 +141,7 @@ class ColdSigningTest():
     def create_tx(self, destination_addr, piecemeal_output_export):
         daemon = Daemon()
 
-        dst = {'address': destination_addr, 'amount': 1000000000000}
+        dst = {'address': destination_addr, 'amount': 1000000000}
 
         self.export_import(piecemeal_output_export)
 
@@ -168,14 +168,14 @@ class ColdSigningTest():
         assert desc.ring_size == 16
         assert desc.unlock_time == 0
         assert desc.payment_id in ['', '0000000000000000']
-        assert desc.change_amount == desc.amount_in - 1000000000000 - fee
+        assert desc.change_amount == desc.amount_in - 1000000000 - fee
         assert desc.change_address == STANDARD_ADDRESS
         assert desc.fee == fee
         assert 'weight' not in desc
         assert len(desc.recipients) == 1
         rec = desc.recipients[0]
         assert rec.address == destination_addr
-        assert rec.amount == 1000000000000
+        assert rec.amount == 1000000000
 
         res = self.cold_wallet.sign_transfer(unsigned_txset)
         assert len(res.signed_txset) > 0
@@ -271,8 +271,8 @@ class ColdSigningTest():
         # This test triggers the non-standard additional keys case
         # const bool need_additional_txkeys = num_subaddresses > 0 && (num_stdaddresses > 0 || num_subaddresses > 1);
         print("Transfer to 2 subaddresses in 1 tx")
-        dst1 = {'address': SUBADDRESS, 'amount': 1000000000000}
-        dst2 = {'address': SUBADDRESS2, 'amount': 1000000000000}
+        dst1 = {'address': SUBADDRESS, 'amount': 1000000000}
+        dst2 = {'address': SUBADDRESS2, 'amount': 1000000000}
 
         self.export_import(False)
         res = self.hot_wallet.transfer([dst1, dst2])

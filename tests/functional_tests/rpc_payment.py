@@ -145,7 +145,7 @@ class RPCPaymentTest():
         res = daemon.rpc_access_info(client = self.get_signature())
         assert len(res.hashing_blob) > 39
         assert res.height == 1
-        assert res.top_hash == '418015bb9ae982a1975da7d79277c2705727a56894ba0fb246adaabb1f4632e3'
+        assert res.top_hash == '2332d5cb4390d0b05b54181b2ee43784092ec963cb417d5c291df69e68832a26'
         assert res.credits_per_hash_found == 5000
         assert res.diff == 10
         assert res.credits == 0
@@ -181,7 +181,7 @@ class RPCPaymentTest():
         res = daemon.rpc_access_info(client = self.get_signature())
         assert len(res.hashing_blob) > 39
         assert res.height > 1
-        assert res.top_hash != '418015bb9ae982a1975da7d79277c2705727a56894ba0fb246adaabb1f4632e3' # here, any share matches network diff
+        assert res.top_hash != '2332d5cb4390d0b05b54181b2ee43784092ec963cb417d5c291df69e68832a26' # here, any share matches network diff
         assert res.credits_per_hash_found == 5000
         assert res.diff == 10
         cookie = res.cookie
@@ -361,7 +361,7 @@ class RPCPaymentTest():
         assert res.credits == credits - 1
         credits = res.credits
 
-        res = daemon.generateblocks('42ey1afDFnn4886T7196doS9GPMzexD9gXpsZJDwVjeRVdFCSoHnv7KPbBeGpzJBzHRCAs9UxqeoyFQMYbqSWYTfJJQAWDm', 100)
+        res = daemon.generateblocks('2BwZrhenZr64886T7196doS9GPMzexD9gXpsZJDwVjeRVdFCSoHnv7KPbBeGpzJBzHRCAs9UxqeoyFQMYbqSWYTfJHDQ7xP', 100)
         block_hashes = res.blocks
 
         # ask for 1 block -> 1 credit
