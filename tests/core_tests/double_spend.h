@@ -32,7 +32,8 @@
 #include "chaingen.h"
 
 const size_t invalid_index_value = std::numeric_limits<size_t>::max();
-const uint64_t FIRST_BLOCK_REWARD = 17592186044415;
+// the reward of the miner's first block: Ombre's (MONEY_SUPPLY - 0) / OMBRE_EMISSION_DIVISOR, 20 OMB
+const uint64_t FIRST_BLOCK_REWARD = MONEY_SUPPLY / OMBRE_EMISSION_DIVISOR;
 
 
 template<class concrete_test>
