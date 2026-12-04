@@ -88,7 +88,9 @@ bool gen_rct2_tx_validation_base::generate_with(std::vector<test_event_entry>& e
   std::vector<transaction> rct_txes;
   cryptonote::block blk_txes;
   std::vector<crypto::hash> starting_rct_tx_hashes;
-  static const uint64_t input_amounts_available[] = {5000000000000, 30000000000000, 100000000000, 80000000000};
+  // the version-2 coinbases above pay Ombre's reward rounded down to BASE_REWARD_CLAMP_THRESHOLD, 19.9999 OMB, as
+  // 0.0009, 0.009, 0.09, 0.9, 9 and 10 OMB: these are their outputs 4, 5, 3 and 2 (upstream's 5, 30, 0.1 and 0.08 XMR)
+  static const uint64_t input_amounts_available[] = {9000000000, 10000000000, 900000000, 90000000};
   for (size_t n = 0; n < n_txes; ++n)
   {
     std::vector<tx_source_entry> sources;

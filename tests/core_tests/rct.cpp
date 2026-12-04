@@ -95,8 +95,10 @@ bool gen_rct_tx_validation_base::generate_with_full(std::vector<test_event_entry
     sources.resize(1);
     tx_source_entry& src = sources.back();
 
+    // the coinbases above pay Ombre's reward rounded down to BASE_REWARD_CLAMP_THRESHOLD, 19.9999 OMB, as 0.0009,
+    // 0.009, 0.09, 0.9, 9 and 10 OMB: output 5 is 10 OMB, output 4 is 9 OMB (upstream's 30 and 5 XMR)
     const size_t index_in_tx = 5;
-    src.amount = 30000000000000;
+    src.amount = 10000000000;
     for (int m = 0; m < 4; ++m) {
       crypto::public_key output_public_key;
       cryptonote::get_output_public_key(blocks[m].miner_tx.vout[index_in_tx], output_public_key);
@@ -111,12 +113,12 @@ bool gen_rct_tx_validation_base::generate_with_full(std::vector<test_event_entry
     //fill outputs entry
     tx_destination_entry td;
     td.addr = miner_accounts[n].get_keys().m_account_address;
-    td.amount = 7390000000000;
+    td.amount = 2390000000;
     std::vector<tx_destination_entry> destinations;
     destinations.push_back(td);
     destinations.push_back(td);
     destinations.push_back(td);
-    destinations.push_back(td); // 30 -> 7.39 * 4
+    destinations.push_back(td); // 10 -> 2.39 * 4
 
     crypto::secret_key tx_key;
     std::vector<crypto::secret_key> additional_tx_keys;
@@ -181,7 +183,7 @@ bool gen_rct_tx_validation_base::generate_with_full(std::vector<test_event_entry
     src.real_output = 0;
     if (out_idx[out_idx_idx]) {
       // rct
-      src.amount = 7390000000000;
+      src.amount = 2390000000;
       src.real_out_tx_key = get_tx_pub_key_from_extra(rct_txes[rct_idx/4]);
       src.real_output_in_tx_index = rct_idx&3;
       src.mask = rct_tx_masks[rct_idx];
@@ -200,7 +202,7 @@ bool gen_rct_tx_validation_base::generate_with_full(std::vector<test_event_entry
     else
     {
       // pre rct
-      src.amount = 5000000000000;
+      src.amount = 9000000000;
       src.real_out_tx_key = cryptonote::get_tx_pub_key_from_extra(blocks[pre_rct_idx].miner_tx);
       src.real_output_in_tx_index = 4;
       src.mask = rct::identity();
@@ -388,7 +390,7 @@ bool gen_rct_tx_rct_non_zero_vin_amount::generate(std::vector<test_event_entry>&
   const int out_idx[] = {1, -1};
   const uint64_t amount_paid = 10000;
   return generate_with(events, out_idx, mixin, amount_paid, false,
-    NULL, [](transaction &tx) {boost::get<txin_to_key>(tx.vin[0]).amount = 5000000000000;}); // one that we know exists
+    NULL, [](transaction &tx) {boost::get<txin_to_key>(tx.vin[0]).amount = 9000000000;}); // one that we know exists
 }
 
 bool gen_rct_tx_non_zero_vout_amount::generate(std::vector<test_event_entry>& events) const
@@ -397,7 +399,7 @@ bool gen_rct_tx_non_zero_vout_amount::generate(std::vector<test_event_entry>& ev
   const int out_idx[] = {1, -1};
   const uint64_t amount_paid = 10000;
   return generate_with(events, out_idx, mixin, amount_paid, false,
-    NULL, [](transaction &tx) {tx.vout[0].amount = 5000000000000;}); // one that we know exists
+    NULL, [](transaction &tx) {tx.vout[0].amount = 9000000000;}); // one that we know exists
 }
 
 bool gen_rct_tx_pre_rct_duplicate_key_image::generate(std::vector<test_event_entry>& events) const
