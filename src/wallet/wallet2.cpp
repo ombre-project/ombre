@@ -5002,21 +5002,13 @@ bool wallet2::load_keys(const std::string& keys_file_name, const epee::wipeable_
   boost::optional<crypto::chacha_key> keys_to_encrypt;
   r = wallet2::load_keys_buf(keys_file_buf, password, keys_to_encrypt);
 
-  // Rewrite with encrypted keys if unencrypted, ignore errors
-  if (r && keys_to_encrypt != boost::none)
-  {
-    if (m_ask_password == AskPasswordToDecrypt && !m_unattended && !m_watch_only)
-      encrypt_keys(keys_to_encrypt.get());
-    bool saved_ret = store_keys(keys_file_name, password, m_watch_only);
-    if (!saved_ret)
-    {
-      // just moan a bit, but not fatal
-      MERROR("Error saving keys file with encrypted keys, not fatal");
-    }
-    if (m_ask_password == AskPasswordToDecrypt && !m_unattended && !m_watch_only)
-      decrypt_keys(keys_to_encrypt.get());
-    m_keys_file_locker.reset();
-  }
+  // Ombre: upstream rewrote a keys file whose secret keys were not encrypted, to encrypt them. Every keys file
+  // Ombre's wallet writes has them encrypted, so such a file was made by another wallet, such as legacy Ombre's, and
+  // that wallet can no longer open it once it is rewritten. It is refused, unchanged.
+  THROW_WALLET_EXCEPTION_IF(r && keys_to_encrypt != boost::none, error::wallet_internal_error,
+    "The wallet file " + keys_file_name + " was made by another wallet, such as legacy Ombre's, and has not been "
+    "changed. Restore the wallet in Ombre from its seed or keys instead: for legacy Ombre's, see "
+    "utils/ombre/legacy.py");
   return r;
 }
 //----------------------------------------------------------------------------------------------------
@@ -5549,6 +5541,9 @@ bool wallet2::verify_password(const std::string& keys_file_name, const epee::wip
   r = r && hwdev.verify_keys(keys.m_view_secret_key,  keys.m_account_address.m_view_public_key);
   if(!no_spend_key)
     r = r && hwdev.verify_keys(keys.m_spend_secret_key, keys.m_account_address.m_spend_public_key);
+  // Ombre: a keys file whose secret keys are not encrypted is one that load_keys() refuses; not verifying it keeps
+  // the wallets from advising to delete its cache, which belongs to the other wallet
+  r = r && encrypted_secret_keys;
   spend_key_out = (!no_spend_key && r) ? keys.m_spend_secret_key : crypto::null_skey;
   return r;
 }

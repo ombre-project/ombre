@@ -60,6 +60,7 @@ set(unit_tests_sources
   http.cpp
   keccak.cpp
   legacy_database.cpp
+  legacy_wallet.cpp
   levin.cpp
   logging.cpp
   long_term_block_weight.cpp
