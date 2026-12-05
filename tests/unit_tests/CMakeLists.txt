@@ -59,6 +59,7 @@ set(unit_tests_sources
   hmac_keccak.cpp
   http.cpp
   keccak.cpp
+  legacy_database.cpp
   levin.cpp
   logging.cpp
   long_term_block_weight.cpp

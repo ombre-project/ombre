@@ -1373,6 +1373,49 @@ static bool disable_ntfs_compression(const boost::filesystem::path& filepath)
 }
 #endif
 
+// Ombre: every Ombre database starts at LMDB version 5. An older one was made by another chain, such as legacy
+// Ombre, whose daemon keeps a version 1 database in the same folder (~/.ombre/lmdb). It is refused, never migrated.
+static constexpr uint32_t OMBRE_FIRST_DB_VERSION = 5;
+
+static DB_ERROR other_chain_database(const std::string& folder, uint32_t db_version)
+{
+  return DB_ERROR(("The database in " + folder + " was made by another chain (LMDB version "
+    + std::to_string(db_version) + "). It has not been changed. Move that folder elsewhere and start again.").c_str());
+}
+
+// Ombre: reads the version of an existing database through a read-only environment, and refuses a database of
+// another chain before anything can write to it. The version check in open() comes too late for that with LMDB's
+// write map (--db-sync-mode fastest): mapping the file for writing grows it to the map size, and pages of the
+// transaction that open() then aborts still reach the file. Anything this cannot read is left to open() to report.
+static void refuse_other_chain_database(const std::string& folder)
+{
+  if (!boost::filesystem::exists(boost::filesystem::path(folder) / CRYPTONOTE_BLOCKCHAINDATA_FILENAME))
+    return;
+  MDB_env *env = nullptr;
+  if (mdb_env_create(&env))
+    return;
+  uint32_t db_version = 0;
+  bool found = false;
+  MDB_txn *txn = nullptr;
+  if (!mdb_env_set_maxdbs(env, 32) && !mdb_env_open(env, folder.c_str(), MDB_RDONLY | MDB_NORDAHEAD, 0644)
+      && !mdb_txn_begin(env, NULL, MDB_RDONLY, &txn))
+  {
+    MDB_dbi dbi;
+    MDB_val_str(k, "version");
+    MDB_val v;
+    if (!mdb_dbi_open(txn, LMDB_PROPERTIES, 0, &dbi) && !mdb_get(txn, dbi, &k, &v)
+        && v.mv_size == sizeof(db_version))
+    {
+      memcpy(&db_version, v.mv_data, sizeof(db_version));
+      found = true;
+    }
+    mdb_txn_abort(txn);
+  }
+  mdb_env_close(env);
+  if (found && db_version < OMBRE_FIRST_DB_VERSION)
+    throw0(other_chain_database(folder, db_version));
+}
+
 void BlockchainLMDB::open(const std::string& filename, const int db_flags)
 {
   int result;
@@ -1398,6 +1441,8 @@ void BlockchainLMDB::open(const std::string& filename, const int db_flags)
     LOG_PRINT_L0("Move " << CRYPTONOTE_BLOCKCHAINDATA_FILENAME << " and/or " << CRYPTONOTE_BLOCKCHAINDATA_LOCK_FILENAME << " to " << filename << ", or delete them, and then restart");
     throw DB_ERROR("Database could not be opened");
   }
+
+  refuse_other_chain_database(filename); // Ombre: before anything below can touch the file
 
 #ifdef WIN32
   // ensure NTFS compression is disabled on the directory and database file to avoid corruption of the blockchain 
@@ -1559,12 +1604,12 @@ void BlockchainLMDB::open(const std::string& filename, const int db_flags)
       MWARNING("Existing lmdb database was made by a later version (" << db_version << "). We don't know how it will change yet.");
       compatible = false;
     }
-    else if (db_version < 5) // every Ombre database starts at version 5; an older one belongs to another chain
+    else if (db_version < OMBRE_FIRST_DB_VERSION) // Ombre: if the read-only check above could not read it
     {
       txn.abort();
       mdb_env_close(m_env);
       m_open = false;
-      throw0(DB_ERROR(("The database in " + filename + " was made by another chain (LMDB version " + std::to_string(db_version) + "). It has not been changed. Move that folder elsewhere and start again.").c_str()));
+      throw0(other_chain_database(filename, db_version));
     }
 #if VERSION > 0
     else if (db_version < VERSION)
