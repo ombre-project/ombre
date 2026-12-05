@@ -246,7 +246,10 @@ def describe_seed(text: str, network: str, kind: str | None = None) -> dict:
 def convert_address(text: str, network: str) -> dict:
     """A legacy main address -> the Ombre address of the same keys; ValueError with the reason otherwise."""
     data = block1.b58decode(text)
-    prefix, i = block1.read_varint(data, 0)
+    try:
+        prefix, i = block1.read_varint(data, 0)
+    except IndexError:                                   # nothing, or a prefix cut short
+        raise ValueError("too short for an address") from None
     kinds = {p: kind for kind, p in LEGACY_PREFIX[network].items()}
     kind = kinds.get(prefix)
     if kind is None:
