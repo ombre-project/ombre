@@ -30,9 +30,9 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 
 | Parameter | Monero `v0.18.5.4` | Ombre "Phoenix" `v2.0.0` | Rationale |
 | :--- | :--- | :--- | :--- |
-| **Ticker & Atomic Units** | `XMR` ($10^{12}$, 12 decimals) | **`OMB`** ($10^{9}$, **9 decimals**) | Matches legacy Ombre denomination (`1 OMB = 1,000,000,000` atomic units). |
+| **Ticker & Atomic Units** | `XMR` (10^12, 12 decimals) | **`OMB`** (10^9, **9 decimals**) | Matches legacy Ombre denomination (`1 OMB = 1,000,000,000` atomic units). |
 | **Maximum Supply** | Uncapped (0.6 XMR tail emission) | **`1,000,000,000 OMB` hard cap** | Fixed 1 billion supply with **zero tail emission**. |
-| **Emission Formula** | $(2^{64}-1 - A) \gg 19$, min `0.6 XMR` | $\lfloor (10^{18} - A) / 50{,}000{,}000 \rfloor$ | Smooth exponential decay (~65.94-year half-life), no abrupt halving cliffs. |
+| **Emission Formula** | `(2^64 - 1 - A) >> 19`, min `0.6 XMR` | `floor((10^18 - A) / 50,000,000)` | Smooth exponential decay (~65.94-year half-life), no abrupt halving cliffs. |
 | **Block Target** | 120 seconds | **60 seconds** | Faster confirmations (1,440 blocks/day; 525,600 blocks/year). |
 | **Proof of Work** | RandomX v1 (`rx/0`, salt `"RandomX\x03"`) | **RandomX v1 (`"OmbreRX1"` salt)** | Keeps audited RandomX v1 VM/JIT intact while blocking stock `rx/0` botnets and hash-rental attacks. |
 | **Hard Fork Baseline** | HF v1 -> v16 across chain history | **HF v16 active from Block 1** | Enables CLSAG, Bulletproofs+, View Tags, and 16-ring size from genesis without legacy fork debt. |
@@ -64,66 +64,78 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 
 ### Monetary Constants
 
-* **Maximum Supply ($M$):** $1{,}000{,}000{,}000\text{ OMB} = 10^{18}\text{ atomic units}$
-* **Atomic Unit Precision:** $9$ decimal places ($1\text{ OMB} = 10^{9}\text{ atomic units}$)
-* **Emission Divisor ($D$):** $50{,}000{,}000$
-* **Block Target ($T$):** $60\text{ seconds}$ ($1{,}440\text{ blocks/day}$, $525{,}600\text{ blocks/year}$ at 365 days/year)
-* **Tail Emission:** $0\text{ OMB}$
+* **Maximum Supply (`M`):** `1,000,000,000 OMB` (`10^18` atomic units)
+* **Block 1 Legacy Claims (`A_1`):** Deterministic claim output for verified legacy Ombre 1.x holders (*illustrative value used below: `100,000,000 OMB` = `10^17` atomic units; exact final `A_1` depends on completed legacy claims*)
+* **Mineable Supply (`M - A_1`):** `900,000,000 OMB` (under the 100M illustrative example)
+* **Atomic Unit Precision:** 9 decimal places (`1 OMB = 10^9` atomic units)
+* **Emission Divisor (`D`):** `50,000,000`
+* **Block Target (`T`):** 60 seconds (`1,440` blocks/day; `525,600` blocks/year at 365 days/year)
+* **Tail Emission:** `0 OMB`
 
 ### Emission Formula
 
-At block $n$, given the cumulative already-generated supply $A_n$ (in atomic units), the exact consensus base block reward is:
+* **Block 1 (Legacy Claims):** Mints the verified legacy claim total `A_1` atomically inside Block 1. Because `A_1` is counted inside already-generated coins, legacy claims never inflate the `1,000,000,000 OMB` cap.
+* **Block `n >= 2` (Proof-of-Work Mining):** Given the cumulative already-generated supply `A(n-1)` (in atomic units, including `A_1`), the exact consensus base block reward is:
 
-$$R_n = \left\lfloor \frac{10^{18} - A_n}{50{,}000{,}000} \right\rfloor \quad \text{(in atomic units)}$$
-
-In continuous form, the emitted supply $A(n)$ and block reward $R(n)$ follow an exact smooth exponential decay with time constant $\tau = 50{,}000{,}000\text{ blocks} \approx 95.13\text{ years}$ and **half-life $t_{1/2} = \tau \ln(2) \approx 34{,}657{,}359\text{ blocks} \approx 65.94\text{ years}$**:
-
-$$A(n) \approx M - (M - A_1)\,e^{-n / 50{,}000{,}000}, \qquad R(n) \approx \frac{M - A_1}{50{,}000{,}000}\,e^{-n / 50{,}000{,}000}$$
-
-* **Baseline starting reward ($A = 0$):** $\frac{10^{18}}{50{,}000{,}000} = 20.000000000\text{ OMB/block}$ ($28{,}800\text{ OMB/day}$).
-* **Effect of Block 1 Legacy Claims ($A_1$):** Because $A_1$ is counted inside $A_n$, legacy claims minted in Block 1 do **not** inflate the `1,000,000,000 OMB` cap. Instead, Block 2 starts smoothly at $20 \times (1 - A_1 / 10^{18})\text{ OMB}$ and the remaining supply $M - A_1$ decays with the same `65.94`-year half-life.
-
-### Emission Chart (Baseline Curve, $A_1 = 0$)
-
-![Emission Chart](./docs/images/gemini-svg.svg)
-
-<!--
-```mermaid
-xychart-beta
-    title "Ombre (OMB) Cumulative Supply Emission Curve (0 to 500 Years)"
-    x-axis "Years Since Launch (525,600 blocks/year)" [0, 5, 10, 20, 30, 50, 66, 100, 150, 200, 300, 500]
-    y-axis "Cumulative Supply (Million OMB)" 0 --> 1000
-    line [0, 51.2, 99.8, 189.6, 270.5, 408.8, 500.0, 650.5, 793.4, 877.8, 957.3, 994.8]
+```text
+R(n) = floor( (10^18 - A(n-1)) / 50,000,000 )    [in atomic units]
 ```
 
-```mermaid
-xychart-beta
-    title "Ombre (OMB) Base Block Reward Decay (0 to 500 Years)"
-    x-axis "Years Since Launch (525,600 blocks/year)" [0, 5, 10, 20, 30, 50, 66, 100, 150, 200, 300, 500]
-    y-axis "Base Block Reward (OMB)" 0 --> 20
-    line [20.00, 18.98, 18.00, 16.21, 14.59, 11.82, 10.00, 6.99, 4.13, 2.44, 0.85, 0.10]
+In continuous form after `k = n - 1` mined blocks, the total supply `A(k)` and base block reward `R(k)` follow a smooth exponential decay with time constant `tau = 50,000,000 blocks` (~95.13 years) and **mining half-life `t_1/2 = tau * ln(2) = 34,657,359 blocks` (~65.94 years)**:
+
+```text
+A(k) ~= M - (M - A_1) * exp(-k / 50,000,000)
+R(k) ~= ((M - A_1) / 50,000,000) * exp(-k / 50,000,000)
 ```
 
--->
+Under the illustrative `A_1 = 100,000,000 OMB` assumption, Block 2 starts at **`18.000000000 OMB/block`** (`25,920 OMB/day`). If the final verified `A_1` differs, Block 2 starts automatically at `20 * (1 - A_1 / 10^18) OMB` and all mined supply figures scale linearly by `(1 - A_1 / 10^18)`.
 
-### Emission Schedule Table (Baseline $A_1 = 0$, 525,600 Blocks/Year)
+### Emission Chart (Illustrative 100M Block 1)
 
-| Year | Block Height | Block Reward (OMB) | Cumulative Supply (OMB) | % of 1B Cap | Remaining Supply (OMB) |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| **0** | 0 | 20.0000 | 0 | 0.00% | 1,000,000,000 |
-| **1** | 525,600 | 19.7909 | 10,456,940 | 1.05% | 989,543,060 |
-| **2** | 1,051,200 | 19.5839 | 20,804,530 | 2.08% | 979,195,470 |
-| **5** | 2,628,000 | 18.9759 | 51,202,600 | 5.12% | 948,797,400 |
-| **10** | 5,256,000 | 18.0043 | 99,783,490 | 9.98% | 900,216,510 |
-| **20** | 10,512,000 | 16.2078 | 189,610,230 | 18.96% | 810,389,770 |
-| **30** | 15,768,000 | 14.5905 | 270,473,750 | 27.05% | 729,526,250 |
-| **50** | 26,280,000 | 11.8240 | 408,799,390 | 40.88% | 591,200,610 |
-| **65.94** *(half-life)* | 34,657,359 | 10.0000 | 500,000,000 | 50.00% | 500,000,000 |
-| **100** | 52,560,000 | 6.9904 | 650,481,840 | 65.05% | 349,518,160 |
-| **150** | 78,840,000 | 4.1327 | 793,364,650 | 79.34% | 206,635,350 |
-| **200** | 105,120,000 | 2.4433 | 877,837,060 | 87.78% | 122,162,940 |
-| **300** | 157,680,000 | 0.8540 | 957,301,830 | 95.73% | 42,698,170 |
-| **500** | 262,800,000 | 0.1043 | 994,783,860 | 99.48% | 5,216,140 |
+![Ombre (OMB) Emission Schedule (Illustrative 100M Block 1)](https://sourceforge.net/p/ombre/code/ci/main/tree/docs/images/emission.png?format=raw)
+
+```text
+Ombre (OMB) Emission Overview (Illustrative Block 1 = 100M OMB)
+[####] = Block 1 Legacy Claims (100M)   [====] = PoW Mined Supply
+
+Year    Total Supply (% of 1B Cap)                              Reward/blk
+------  ------------------------------------------------------  ----------
+   0    [####                                    ]  10.0%       18.00 OMB
+  10    [####====                                ]  19.0%       16.20 OMB
+  20    [####=======                             ]  27.1%       14.59 OMB
+  50    [####===============                     ]  46.8%       10.64 OMB
+  55.9  [####================                    ]  50.0%       10.00 OMB  <- 50% cap
+  65.9  [####==================                  ]  55.0%        9.00 OMB  <- Mining half-life
+ 100    [####=======================             ]  68.5%        6.29 OMB
+ 150    [####=============================       ]  81.4%        3.72 OMB
+ 200    [####================================    ]  89.0%        2.20 OMB
+ 300    [####==================================  ]  96.2%        0.77 OMB
+ 500    [####====================================]  99.5%        0.09 OMB
+```
+
+*(Vector source for web/Nikola publishing: `docs/images/gemini-svg.svg`.)*
+
+### Emission Schedule Table (Illustrative `A_1 = 100M OMB`, 525,600 Blocks/Year)
+
+> **Note:** The `100,000,000 OMB` Block 1 legacy claim total below is an illustrative placeholder. Final figures update automatically once the legacy claim window closes and `A_1` is finalized.
+
+| Year | Block Height | Block Reward (OMB) | Mined Supply (OMB) | Total Supply incl. Block 1 (OMB) | % of 1B Cap | Remaining Supply (OMB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **0** *(Block 1->2)* | 1 | 18.0000 | 0 | 100,000,000 | 10.00% | 900,000,000 |
+| **1** | 525,601 | 17.8118 | 9,411,248 | 109,411,248 | 10.94% | 890,588,752 |
+| **2** | 1,051,201 | 17.6255 | 18,724,083 | 118,724,083 | 11.87% | 881,275,917 |
+| **5** | 2,628,001 | 17.0784 | 46,082,348 | 146,082,348 | 14.61% | 853,917,652 |
+| **10** | 5,256,001 | 16.2039 | 89,805,159 | 189,805,159 | 18.98% | 810,194,841 |
+| **20** | 10,512,001 | 14.5870 | 170,649,244 | 270,649,244 | 27.06% | 729,350,756 |
+| **30** | 15,768,001 | 13.1315 | 243,426,422 | 343,426,422 | 34.34% | 656,573,578 |
+| **50** | 26,280,001 | 10.6416 | 367,919,516 | 467,919,516 | 46.79% | 532,080,484 |
+| **55.92** *(50% cap)* | 29,389,334 | 10.0000 | 400,000,000 | 500,000,000 | 50.00% | 500,000,000 |
+| **65.94** *(half-life)* | 34,657,360 | 9.0000 | 450,000,000 | 550,000,000 | 55.00% | 450,000,000 |
+| **100** | 52,560,001 | 6.2913 | 585,433,732 | 685,433,732 | 68.54% | 314,566,268 |
+| **150** | 78,840,001 | 3.7194 | 714,028,253 | 814,028,253 | 81.40% | 185,971,747 |
+| **200** | 105,120,001 | 2.1989 | 790,053,403 | 890,053,403 | 89.01% | 109,946,597 |
+| **300** | 157,680,001 | 0.7686 | 861,571,677 | 961,571,677 | 96.16% | 38,428,323 |
+| **500** | 262,800,001 | 0.0939 | 895,305,485 | 995,305,485 | 99.53% | 4,694,515 |
 
 ---
 
@@ -167,7 +179,7 @@ cmake -S . -B build/release \
 cmake --build build/release -j4
 ```
 
-*(For portable `x86_64` binaries that run on older CPUs, replace `-DARCH=native` with `-DARCH=x86-64`. For universal zero-`glibc` static Linux releases, build with the self-contained Bootlin `musl` toolchain and `contrib/depends` using `-DSTACK_TRACE=OFF -DUSE_READLINE=OFF -DSTATIC=ON -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`.)*
+*(For portable `x86_64` binaries that run on older CPUs, replace `-DARCH=native` with `-DARCH=x86-64`. For universal zero-`glibc` static Linux releases compatible with Debian 10–13, Ubuntu 18.04–26.04, RHEL/Rocky 8–10, Fedora, Arch, openSUSE, and Alpine, build with the self-contained Bootlin `musl` toolchain and `contrib/depends` using `NO_WALLET=1 NO_READLINE=1`, `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`, and `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.)*
 
 ### Windows (64-bit via MSYS2 MINGW64)
 
@@ -202,7 +214,7 @@ cmake -S . -B build/release \
 cmake --build build/release -j4
 ```
 
-*(On macOS with Homebrew's OpenSSL 4 `unbound` formula, build `unbound` against `openssl@3` if CMake reports OpenSSL header/linker conflicts.)*
+*(On macOS with Homebrew's OpenSSL 4 `unbound` formula, build `unbound` against `openssl@3` if CMake reports OpenSSL header or linker conflicts.)*
 
 All 14 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet-cli`, `ombre-wallet-rpc`, `ombre-gen-ssl-cert`, `ombre-gen-trusted-multisig`, and the 9 `ombre-blockchain-*` utilities.
 
@@ -213,7 +225,7 @@ All 14 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet
 ### Hardware & Operational Requirements
 
 * **System clock:** Keep NTP active (`systemd-timesyncd` or `chrony`). Ombre enforces a strict **10-minute future-timestamp limit**.
-* **Non-mining full node:** 64-bit CPU, **1 GB+ RAM** (uses 256 MiB RandomX light cache), SSD recommended. Pass `--prune-blockchain` to reduce disk footprint by ~2/3.
+* **Non-mining full node:** 64-bit CPU, **1 GB+ RAM** (uses 256 MiB RandomX light cache), SSD recommended. Pass `--prune-blockchain` to reduce disk footprint by roughly two-thirds.
 * **Solo-mining node (fast mode):** **4 GB+ RAM** (8 GB+ recommended for the 2,080 MiB RandomX `"OmbreRX1"` dataset), CPU with AES-NI and 2 MiB L3 cache per mining thread.
 
 ### Create a Mainnet Wallet
