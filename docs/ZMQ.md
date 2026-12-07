@@ -1,63 +1,68 @@
-# The Current/Future Status of ZMQ in Monero
+# Ombre ZeroMQ (ZMQ) Interface
 
-## ZMQ Pub/Sub
-Client `ZMQ_SUB` sockets must "subscribe" to topics before it receives any data.
-This allows filtering on the server side, so network traffic is reduced. Monero
-allows for filtering on: (1) format, (2) context, and (3) event.
+`ombred` provides both a **ZMQ JSON-RPC** server and a **ZMQ Pub/Sub** event
+stream for low-latency integrations such as **P2Pool (`v4.18.1`)**, block
+explorers, and monitoring tools.
 
- * **format** refers to the _wire_ format (i.e. JSON) used to send event
-   information.
- * **context** allows for a reduction in fields for the event, so the
-   daemon doesn't waste cycles serializing fields that get ignored.
- * **event** refers to status changes occurring within the daemon (i.e. new
-   block to main chain).
+## Enabling ZMQ in `ombred`
 
- * Formats:
-   * `json`
- * Contexts:
-   * `full` - the entire block or transaction is transmitted (the hash can be
-     computed remotely).
-   * `minimal` - the bare minimum for a remote client to react to an event is
-     sent.
- * Events:
-   * `chain_main` - changes to the primary/main blockchain.
-   * `txpool_add` - new _publicly visible_ transactions in the mempool.
-     Includes previously unseen transactions in a block but _not_ the
-     `miner_tx`. Does not "re-publish" after a reorg. Includes `do_not_relay`
-     transactions.
-   * `miner_data` - provides the necessary data to create a custom block template
-     Available only in the `full` context.
+Launch `ombred` with `--zmq-pub` (Pub/Sub event stream) and/or `--zmq-rpc-bind-ip`
+/ `--zmq-rpc-bind-port` (confirm the default ZMQ port constants in
+`src/cryptonote_config.h` for your network):
 
-The subscription topics are formatted as `format-context-event`, with prefix
-matching supported by both Monero and ZMQ. The `format`, `context` and `event`
-will _never_ have hyphens or colons in their name. For example, subscribing to
-`json-minimal-chain_main` will send minimal information in JSON when changes
-to the main/primary blockchain occur. Whereas, subscribing to `json-minimal`
-will send minimal information in JSON on all available events supported by the
-daemon.
+```bash
+# Example local Pub/Sub binding for P2Pool or an explorer
+ombred --zmq-pub tcp://127.0.0.1:<ZMQ_PUB_PORT>
+```
 
-The Monero daemon will ensure that events prefixed by `chain` will be sent in
-"chain-order" - the `prev_id` (hash) field will _always_ refer to a previous
-block. On rollbacks/reorgs, the event will reference an earlier block in the
-chain instead of the last block. The Monero daemon also ensures that
-`txpool_add` events are sent before `chain_*` events - the `chain_*` messages
-will only serialize miner transactions since the other transactions were
-previously published via `txpool_add`. This prevents transactions from being
-serialized twice, even when the transaction was first observed in a block.
+Keep ZMQ endpoints bound to `127.0.0.1` unless explicitly firewalled for trusted
+peers.
 
-ZMQ Pub/Sub will drop messages if the network is congested, so the above rules
-for send order are used for detecting lost messages. A missing gap in `height`
-or `prev_id` for `chain_*` events indicates a lost pub message. Missing
-`txpool_add` messages can only be detected at the next `chain_` message.
+## ZMQ Pub/Sub Topics
 
-Since blockchain events can be dropped, clients will likely want to have a
-timeout against `chain_main` events. The `GetLastBlockHeader` RPC is useful
-for checking the current chain state. Dropped messages should be rare in most
-conditions.
+Client `ZMQ_SUB` sockets must subscribe to a topic prefix before receiving
+messages. `ombred` filters server-side using three components:
 
-The Monero daemon will send a `txpool_add` pub exactly once for each
-transaction, even after a reorg or restarts. Clients should use the
-`GetTransactionPool` after a reorg to get all transactions that have been put
-back into the tx pool or been invalidated due to a double-spend.
+```text
+<format>-<context>-<event>
+```
 
+* **Format:** `json`
+* **Context:**
+  * `full`: Sends the complete block or transaction payload (hashes can be
+    computed remotely).
+  * `minimal`: Sends only the minimum metadata needed to react to an event.
+* **Events:**
+  * `chain_main`: Changes to the primary/main Ombre blockchain (new blocks and
+    reorgs).
+  * `txpool_add`: New publicly visible transactions entering the mempool.
+    Includes previously unseen transactions confirmed in a block, excludes
+    `miner_tx`, includes `do_not_relay` transactions, and does not re-publish
+    after a reorg.
+  * `miner_data`: Provides live block-template inputs (height, previous ID,
+    difficulty, median weight, already-generated coins, and txpool summary) for
+    building custom block templates (such as P2Pool). Available **only** in the
+    `full` context (`json-full-miner_data`).
 
+### Common Subscriptions
+
+| Subscription String | Typical Consumer |
+| :--- | :--- |
+| `json-full-chain_main` | Explorers, indexers, P2Pool |
+| `json-minimal-chain_main` | Lightweight block height trackers |
+| `json-full-txpool_add` | Mempool monitors, P2Pool |
+| `json-minimal-txpool_add` | Fee/tx-count trackers |
+| `json-full-miner_data` | P2Pool (`v4.18.1`) and custom stratum servers |
+
+## Reliability & Reorg Handling
+
+* **Dropped messages:** ZMQ Pub/Sub does not guarantee delivery across network
+  blips or slow subscribers. Clients should maintain a watchdog timeout against
+  `chain_main` (remember Ombre's **60-second** block target) and fall back to
+  the `get_last_block_header` RPC to verify chain tip state.
+* **Single `txpool_add` emission:** `ombred` publishes `txpool_add` once per
+  transaction, even across reorgs or restarts. After any reorg signaled on
+  `chain_main`, call `get_transaction_pool` over RPC to reconcile transactions
+  returned to the mempool or invalidated by double-spends.
+* **Atomic units:** All amounts returned in ZMQ/RPC payloads use Ombre's
+  **9-decimal** atomic units (`1 OMB = 1,000,000,000`).

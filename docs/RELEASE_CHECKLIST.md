@@ -1,68 +1,91 @@
-- [ ] Security audit
-- [ ] Code audit
-- [ ] Ledger integration
-  - [ ] Implemented in Monero codebase (if needed)
-  - [ ] Ledger app integration coded by Ledger
-  - [ ] Ledger Monero app update available
-- [ ] Trezor integration
-  - [ ] Implemented in Monero codebase (if needed)
-  - [ ] Trezor app integration coded by Trezor
-  - [ ] Trezor firmware update available (if needed)
-- [ ] Fork height set
-  - [ ] Monero-announce mailer notice
-  - [ ] Twitter announcement
-  - [ ] Reddit announcement
-  - [ ] Getmonero.org announcement
-- [ ] Notify wallets
-  - [ ] MyMonero
-  - [ ] Coinomi
-  - [ ] Exa Wallet
-  - [ ] Wookey Wallet
-  - [ ] X Wallet
-  - [ ] Guarda
-  - [ ] ZelCore
-  - [ ] Cake Wallet
-  - [ ] Monerujo
-  - [ ] Edge Wallet
-  - [ ] Exodus
-  - [ ] XMRWallet
-- [ ] Notify exchanges
-  - [ ] https://web.getmonero.org/community/merchants/#exchanges
-- [ ] Notify 3rd party payment processors
-  - [ ] https://web.getmonero.org/community/merchants/#payment-gateways
-- [ ] Notify mining pools
-  - [ ] https://miningpoolstats.stream/monero
-- [ ] Release tagged
-  - [ ] Update src/version.cpp.in with new version AND new name (if necessary)
-  - [ ] Update Gitian YML files in contrib/gitian/ to the new version number
-  - [ ] Update README.md with new fork table entry (or at least update the Recommended Monero version)
-  - [ ] Update contrib/gitian/README.md so that the instructions reflect the current version
-  - [ ] Update src/checkpoints/checkpoints.cpp with a recent hardcoded checkpoint
-  - [ ] Update src/blocks/checkpoints.dat with ./monero-blockchain-export --output-file checkpoints.dat --block-stop <recent block height> --blocksdat
-  - [ ] Update expected_block_hashes_hash in src/cryptonote_core/blockchain.cpp with checkpoints.dat sha256 hash
-- [ ] Testnet forked
-- [ ] Testnet testing/verification
-  - [ ] Ledger
-  - [ ] Trezor
-  - [ ] Release-specific testing
-  - [ ] RPC testing/update RPC documentation
-- [ ] CLI reproducible builds validated
-- [ ] CLI released
-  - [ ] https://web.getmonero.org/downloads/ updated
-  - [ ] Update hashes.txt on website
-  - [ ] Update downloads.yml on website
-  - [ ] Update auto-update DNS records
-  - [ ] Update redirects on downloads box
-  - [ ] Update seed nodes
-- [ ] GUI released
-  - [ ] https://web.getmonero.org/downloads/ updated
-  - [ ] Update hashes.txt on website
-  - [ ] Update hashes.txt.sig on website
-  - [ ] Update downloads.yml on website
-  - [ ] Update auto-update DNS records
-  - [ ] Update redirects on downloads box
-- [ ] Release Announcements
-  - [ ] Monero-announce mailer notice
-  - [ ] Twitter announcement
-  - [ ] Reddit announcement
-  - [ ] Getmonero.org announcement
+# Ombre Release Checklist
+
+Follow this checklist in order before tagging and publishing any Ombre release
+binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
+
+## 1. Version & Metadata Bump
+
+* [ ] Update `DEF_MONERO_VERSION` / Ombre version string and release codename
+      in `src/version.cpp.in` (e.g., `2.0.0`, `"Phoenix"`).
+* [ ] Confirm `README.md`, `README.rst`, `docs/`, and `CHANGES.rst` reflect all
+      breaking changes, ports, and build instructions.
+* [ ] Confirm zero leftover upstream Monero references (`monerod`, `18080`,
+      `18081`, `MONERO_*`, Monero seeds/checkpoints) in user-facing docs and
+      configs (`utils/conf/ombred.conf`, `utils/systemd/ombred.service`).
+
+## 2. Full Test Suite Gate (100% Pass Required)
+
+* [ ] Build all test binaries from a clean directory with `-DBUILD_TESTS=ON`.
+* [ ] Run and record 100% pass across all suites:
+  * `python3 tests/ombre/run-tests.py unit` (unit tests)
+  * `python3 tests/ombre/run-tests.py ctest` (CTest suites)
+  * `python3 tests/ombre/run-tests.py checks` (custom Ombre regression checks)
+  * Core tests (`core_tests`) and functional RPC tests (4.5 GB+ RAM host)
+* [ ] Verify `utils/ombre/legacy.py` and `utils/ombre/block1.py` deterministic
+      outputs match expected test vectors on Python 3.15+.
+* [ ] Perform multi-node local network smoke test (mining, sync, transaction
+      relay, wallet send/receive, clean shutdown) across at least two machines.
+
+## 3. Git Tagging
+
+* [ ] Confirm `git status` is clean on the release commit.
+* [ ] Create a GPG-signed annotated tag and push it to SourceForge:
+
+```bash
+git tag -s v2.0.0 -m "Ombre Phoenix v2.0.0"
+git push origin main v2.0.0
+```
+
+## 4. Portable Release Builds
+
+Build from a clean recursive clone (`git clone --recursive`) checked out at the
+exact release tag:
+
+* [ ] **Linux `x86_64` (Universal Static `musl`):**
+  * Built on Debian 13 using Bootlin `x86-64--musl--stable-2021.11-5` +
+    `contrib/depends` (`NO_WALLET=1 NO_READLINE=1`), `-DARCH=x86-64`,
+    `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DUSE_DEVICE_TREZOR=OFF`,
+    `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`,
+    `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.
+  * Audit all 14 executables in `bin/`: zero `PT_INTERP` headers (`readelf -l`),
+    `ldd` shows `not a dynamic executable` / `statically linked`.
+  * Strip with `x86_64-pc-linux-musl-strip` and re-test `--version`.
+  * Package as `ombre-linux-x64-v2.0.0.tar.bz2`.
+* [ ] **Windows `x86_64` (MSYS2 MINGW64, when ready):**
+  * Built with `-DSTATIC=ON -DBUILD_64=ON -DARCH=x86-64 -DUSE_DEVICE_TREZOR=OFF`.
+  * Confirm no stray MinGW DLL dependencies (`objdump -p ombred.exe | grep "DLL Name"`).
+  * Package as `ombre-win-x64-v2.0.0.zip`.
+* [ ] **macOS `arm64` / `x86_64` (when ready):**
+  * Built with `-DARCH=armv8-a` (`arm64`) and/or `-DARCH=x86-64` (Intel) against `openssl@3`.
+  * Package as `ombre-macos-arm64-v2.0.0.tar.bz2` and `ombre-macos-x64-v2.0.0.tar.bz2`.
+
+## 5. Checksums, GPG Signature, and SourceForge FRS Upload
+
+* [ ] Stage all release archives in `build/sf-release/v2.0.0/`.
+* [ ] Generate combined `SHA256SUMS.txt` and detached GPG signature:
+
+```bash
+(cd build/sf-release/v2.0.0 && sha256sum ombre-*-v2.0.0.* > SHA256SUMS.txt)
+gpg --armor --detach-sign --output build/sf-release/v2.0.0/SHA256SUMS.txt.asc \
+  build/sf-release/v2.0.0/SHA256SUMS.txt
+gpg --verify build/sf-release/v2.0.0/SHA256SUMS.txt.asc \
+  build/sf-release/v2.0.0/SHA256SUMS.txt
+```
+
+* [ ] Add concise release notes as `build/sf-release/v2.0.0/README.rst` (under 64 KB).
+* [ ] Upload via `rsync` over SSH to `/home/frs/project/ombre/v2.0.0/` (never
+      overwrite an already-published filename).
+* [ ] In SourceForge File Manager (`i` icon):
+  * Set **Default download for** -> **Linux** (`ombre-linux-x64-v2.0.0.tar.bz2`),
+    **Windows** (`.zip`), and **Mac** (`macos-arm64`).
+  * Check **Exclude stats** on `SHA256SUMS.txt`, `SHA256SUMS.txt.asc`, and `README.rst`.
+
+## 6. Post-Release Verification
+
+* [ ] Download each published archive from SourceForge's public mirror URL into
+      a clean temporary directory and verify `sha256sum -c SHA256SUMS.txt` and
+      `gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`.
+* [ ] Test `/files/latest/download` OS routing with `curl -sI -A ...`.
+* [ ] Publish release notes and checksums on `ombre.network`.
+
+

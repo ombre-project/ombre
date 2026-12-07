@@ -1,86 +1,120 @@
-# Compiling, debugging and testing efficiently
+# Compiling, Debugging, and Testing Ombre Efficiently
 
-This document describes ways of compiling, debugging and testing efficiently for various use cases.
-The intended audience are developers, who want to leverage newly added tricks to Monero via `CMake`. The document will lower the entry point for these developers.
-Before reading this document, please consult section "Build instructions" in the main README.md. 
-Some information from README.md will be repeated here, but the aim is to go beyond it.
+This guide covers CMake workflows, memory sizing, static release builds, and
+test execution for **Ombre "Phoenix" `v2.0.0`** (based on Monero `v0.18.5.4`).
 
-## Basic compilation
+## Memory & Parallel Build Sizing
 
-Monero can be compiled via the main `Makefile`, using one of several targets listed there.
-The targets are actually presets for `CMake` calls with various options, plus `make` commands for building or in some cases `make test` for testing.
-It is possible to extract these `CMake` calls and modify them for your specific needs. For example, a minimal external cmake command to compile Monero, executed from within a newly created build directory could look like:
+Compiling `src/wallet/wallet2.cpp` peaks at roughly **3.1 GB RAM** per compiler
+job:
 
-`cmake -S "$DIR_SRC" -DCMAKE_BUILD_TYPE=Release && make`
+| Available RAM | Recommended `-j` | Notes |
+| :--- | :---: | :--- |
+| **16 GB+** | `-j4` | Use `-j2` if running browsers or IDEs concurrently |
+| **8 GB** | `-j2` | Safe default for desktop development |
+| **Under 6 GB** | `-j1` | Add a 4 GB swap file and use `nice -n 19` |
 
-where the variable `DIR_SRC` is expected to store the path to the Monero source code.
+## Fast Development Builds (Shared Libraries / TDD)
 
-## Use cases
+By default, Release builds link internal Ombre libraries statically, which
+increases link time and disk usage during rapid iteration. Enable shared
+internal libraries when developing or iterating on unit tests:
 
-### Test Driven Development (TDD) - shared libraries for release builds
+```bash
+cmake -S . -B build/dev \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=ON \
+      -DBUILD_TESTS=ON \
+      -DUSE_DEVICE_TREZOR=OFF
+cmake --build build/dev -j4 --target unit_tests
+```
 
-Building shared libraries spares a lot of disk space and linkage time. By default only the debug builds produce shared libraries. If you'd like to produce dynamic libraries for the release build for the same reasons as it's being done for the debug version, then you need to add the `BUILD_SHARED_LIBS=ON` flag to the `CMake` call, like the following:
+*(Note: Ledger support is removed from Ombre (`USE_DEVICE_LEDGER=0`).)*
 
-`cmake -S "$DIR_SRC" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON && make`
+## Portable vs. Native CPU Targets
 
-A perfect use case for the above call is following the Test Driven Development (TDD) principles. In a nutshell, you'd first write a couple of tests, which describe the (new) requirements of the class/method that you're about to write or modify. The tests will typically compile for quite a long time, so ideally write them once. After you're done with the tests, the only thing left to do is to keep modifying the implementation for as long as the tests are failing. If the implementation is contained properly within a .cpp file, then the only time cost to be paid will be compiling the single source file and generating the implementation's shared library. The test itself will not have to be touched and will pick up the new version of the implementation (via the shared library) upon the next execution of the test.
+* **Local machine only:** `-DARCH=native` enables host CPU instructions.
+* **Distributable `x86_64` binaries:** `-DARCH=x86-64` avoids host-only
+  AVX/AVX2 instructions that crash with `SIGILL` on older CPUs. RandomX
+  (`"OmbreRX1"`) still detects AES-NI and JIT support at runtime.
+* **CPUs/VMs without AES-NI:** Run `OMBRE_USE_SOFTWARE_AES=1 ./ombred`.
 
-### Project generation for IDEs
+## Zero-`glibc` Static Linux Release Builds (Debian 13 / Modern Hosts)
 
-CMake allows to generate project files for many IDEs. The list of supported project files can be obtained by writing in the console:
+Modern hosts (such as Debian 13 with `glibc 2.41` and `GCC 14.2`) cannot build
+`contrib/depends`'s Boost `1.69.0` with the host compiler and produce binaries
+tied to `glibc 2.41`. To build universal static `x86_64` Linux binaries without
+Docker or system modifications:
 
-`cmake -G`
+1. Download and relocate the self-contained Bootlin `x86-64--musl--stable-2021.11-5`
+   toolchain (`GCC 10.3.0` + `musl`) into `build/toolchain/` and **append**
+   `build/toolchain/bin` to the end of `PATH` (never prepend, to avoid shadowing
+   host `python3`).
+2. Build `contrib/depends` with `BUILD=x86_64-pc-linux-gnu HOST=x86_64-pc-linux-musl NO_WALLET=1 NO_READLINE=1`
+   and override `x86_64_linux_*`, `linux_*`, and `host_*` compiler variables
+   (never bare `CC`/`CXX`, which breaks `native_ccache`).
+3. Configure CMake with the generated `toolchain.cmake` plus:
 
-For instance, in order to generate Makefiles and project files for the Code::Blocks IDE, this part of the call would look like the following:
+   ```bash
+   -DARCH=x86-64 \
+   -DSTACK_TRACE=OFF \
+   -DUSE_READLINE=OFF \
+   -DUSE_DEVICE_TREZOR=OFF \
+   -DBUILD_TESTS=OFF \
+   -DSTATIC=ON \
+   -DCMAKE_EXE_LINKER_FLAGS="-no-pie -static" \
+   -DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static" \
+   -DCMAKE_LINK_SEARCH_START_STATIC=ON \
+   -DCMAKE_LINK_SEARCH_END_STATIC=ON
+   ```
 
-`cmake -G "CodeBlocks - Unix Makefiles" (...)`
+4. Verify zero dynamic loader headers on every binary in `bin/`:
 
-The additional artifact of the above call is the `monero.cbp` Code::Blocks project file in the build directory.
+   ```bash
+   readelf -l build/release-static-musl/bin/ombred | grep INTERP || echo "100% static"
+   ```
 
-### Debugging in Code::Blocks (CB)
+## Generating IDE Project Files
 
-First prepare the build directory for debugging using the following example command, assuming, that the path to the source dir is being held in the DIR_SRC variable, and using 2 cores:
+List available CMake generators with `cmake --help`, for example Ninja or
+Code::Blocks:
 
-`cmake -S "$DIR_SRC" -G "CodeBlocks - Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON && make -j 2`
+```bash
+cmake -G "Ninja" -S . -B build/ninja -DCMAKE_BUILD_TYPE=Debug
+cmake -G "CodeBlocks - Unix Makefiles" -S . -B build/cb -DCMAKE_BUILD_TYPE=Debug
+```
 
-After a successful build, open the `monero.cbp` with CB. From the CB's menu bar select the target, that you want debug. Assuming these are unit tests:
+## Debugging `ombred` and Wallets
 
-`Build -> Select target -> Select target -> unit_tests`
+Build with debug symbols (`-DCMAKE_BUILD_TYPE=Debug` or `RelWithDebInfo`) and
+enable verbose categories via `OMBRE_LOGS` (replaces `MONERO_LOGS`):
 
-In order to lower the turnaround times, we will run a specific portion of code of interest, without having to go through all the time costly initialization and execution of unrelated parts. For this we'll use GTest's capabilities of test filtering. From the build directory run the following command to learn all the registered tests:
+```bash
+OMBRE_LOGS="*:WARNING,cn:DEBUG,net.p2p:INFO" ./build/debug/bin/ombred --testnet
+```
 
-`tests/unit_tests/unit_tests --gtest_list_tests`
+Always shut down `ombred` cleanly (`exit` or `SIGINT`/`SIGTERM`) rather than
+`kill -9` so LMDB flushes cleanly.
 
-For example, if you're only interested in logging, you'd find in the list the label `logging.` and its subtests. To execute all the logging tests, you'd write in the console:
+## Running the Ombre Test Suite
 
-`tests/unit_tests/unit_tests --gtest_filter="logging.*"`
+Ombre ships an isolated test runner at `tests/ombre/run-tests.py` covering
+upstream Monero suites and Ombre-specific regression checks:
 
-This parameter is what we need to transfer to CB, in order to reflect the same behaviour in the CB's debugger. From the main menu select:
+```bash
+cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
+cmake --build build/tests -j4 \
+  unit_tests core_tests make_test_signature cpu_power_test \
+  hash-tests hash-target-tests cncrypto-tests cnv4-jit-tests \
+  difficulty-tests block_weight monero-wallet-crypto-bench
 
-`Project -> Set program's arguments...`
+# Run suites via the Ombre test runner
+python3 tests/ombre/run-tests.py unit
+python3 tests/ombre/run-tests.py ctest
+python3 tests/ombre/run-tests.py checks
+```
 
-Then in the `Program's arguments` textbox you'd write in this case: 
-
-`--gtest_filter="logging.*"`
-
-Verify if the expected UTs are being properly executed with `F9` or select:
-
-`Build -> Build and run`
-
-If everything looks fine, then after setting some breakpoints of your choice, the target is ready for debugging in CB via:
-
-`Debug -> Start/Continue`
-
-## To be done (and merged):
-### Multihost parallel compilation
-https://github.com/monero-project/monero/pull/7160
-
-### Faster core_tests with caching
-https://github.com/monero-project/monero/pull/5821
-
-### Precompiled headers
-https://github.com/monero-project/monero/pull/7216
-
-### Unity builds
-https://github.com/monero-project/monero/pull/7217
+* **Functional RPC tests:** Require at least **4.5 GB** available RAM.
+* **Legacy 1.x claim utilities:** Test `utils/ombre/legacy.py` and
+  `utils/ombre/block1.py` with Python 3.15+ (standard library only).
 
