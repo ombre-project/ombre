@@ -1,6 +1,6 @@
 # Ombre ("Phoenix" v2.0.0)
 
-Copyright (c) 2018-2026, The Ombre Project
+Copyright (c) 2018-2026, The Ombre Project  
 Copyright (c) 2014-2026, The Monero Project
 
 **Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**.
@@ -113,7 +113,6 @@ Year    Total Supply (% of 1B Cap)                              Reward/blk
  500    [####====================================]  99.5%        0.09 OMB
 ```
 
-*(Vector source for web/Nikola publishing: `docs/images/gemini-svg.svg`.)*
 
 ### Emission Schedule Table (Illustrative `A_1 = 100M OMB`, 525,600 Blocks/Year)
 
@@ -151,7 +150,7 @@ Year    Total Supply (% of 1B Cap)                              Reward/blk
 Always clone recursively so submodules (`external/randomx`, `external/rapidjson`, `external/supercop`, `external/trezor-common`) are fetched:
 
 ```bash
-git clone --recursive [https://git.code.sf.net/p/ombre/code](https://git.code.sf.net/p/ombre/code) ombre
+git clone --recursive https://git.code.sf.net/p/ombre/code ombre
 cd ombre
 ```
 
@@ -179,7 +178,7 @@ cmake -S . -B build/release \
 cmake --build build/release -j4
 ```
 
-*(For portable `x86_64` binaries that run on older CPUs, replace `-DARCH=native` with `-DARCH=x86-64`. For universal zero-`glibc` static Linux releases compatible with Debian 10–13, Ubuntu 18.04–26.04, RHEL/Rocky 8–10, Fedora, Arch, openSUSE, and Alpine, build with the self-contained Bootlin `musl` toolchain and `contrib/depends` using `NO_WALLET=1 NO_READLINE=1`, `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`, and `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.)*
+*(For portable `x86_64` binaries that run on older CPUs, replace `-DARCH=native` with `-DARCH=x86-64`. For universal zero-`glibc` static Linux releases compatible with Debian 10–13, Ubuntu 18.04–26.04, RHEL/Rocky 8–10, Fedora, Arch, openSUSE, and Alpine, build with the self-contained Bootlin `musl` toolchain and `contrib/depends` using `NO_WALLET=1 NO_READLINE=1`, `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`, `-DCMAKE_LINK_SEARCH_START_STATIC=ON`, and `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.)*
 
 ### Windows (64-bit via MSYS2 MINGW64)
 
@@ -271,7 +270,7 @@ Inside the interactive daemon console, use `status`, `mining_status`, `show_hr`,
 | `OMBRE_USE_SOFTWARE_AES=1` | Forces software AES on CPUs or VMs without hardware AES-NI. |
 | `DNS_PUBLIC=tcp://9.9.9.9` | Routes DNSSEC lookups over TCP if a local router strips DNSSEC responses. |
 
-Keep unrestricted RPC (`19744`) bound to `127.0.0.1`. If exposing a public wallet node, bind a separate restricted RPC port (`--rpc-restricted-bind-ip 0.0.0.0 --rpc-restricted-bind-port 19745 --confirm-external-bind`).
+Keep unrestricted RPC (`19744`) bound to `127.0.0.1`. If exposing a public wallet node, bind a separate restricted RPC port (`--rpc-restricted-bind-ip 0.0.0.0 --rpc-restricted-bind-port 19749 --confirm-external-bind`).
 
 ---
 

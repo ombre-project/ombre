@@ -68,7 +68,7 @@ ombred \
 
    ```text
    HiddenServiceDir /var/lib/tor/ombre-p2p/
-   HiddenServicePort 19743 127.0.0.1:19746
+   HiddenServicePort 19743 127.0.0.1:19747
    ```
 
 2. Read your generated hostname from `/var/lib/tor/ombre-p2p/hostname` and
@@ -77,7 +77,7 @@ ombred \
    ```bash
    ombred \
      --tx-proxy tor,127.0.0.1:9050,16 \
-     --anonymous-inbound <your-v3-address>.onion:19743,127.0.0.1:19746,24
+     --anonymous-inbound <your-v3-address>.onion:19743,127.0.0.1:19747,24
    ```
 
 ### Exposing Restricted Wallet RPC Over Tor
@@ -87,13 +87,13 @@ listener on localhost and forward it through a dedicated Tor hidden service:
 
 ```text
 HiddenServiceDir /var/lib/tor/ombre-rpc/
-HiddenServicePort 19745 127.0.0.1:19745
+HiddenServicePort 19749 127.0.0.1:19749
 ```
 
 ```bash
 ombred \
   --rpc-restricted-bind-ip 127.0.0.1 \
-  --rpc-restricted-bind-port 19745
+  --rpc-restricted-bind-port 19749
 ```
 
 Connect from `ombre-wallet-cli` through Tor:
@@ -101,25 +101,25 @@ Connect from `ombre-wallet-cli` through Tor:
 ```bash
 ombre-wallet-cli \
   --proxy 127.0.0.1:9050 \
-  --daemon-address <your-rpc-address>.onion:19745
+  --daemon-address <your-rpc-address>.onion:19749
 ```
 
 ## Ombre Default Ports Reference
 
-| Network | Clearnet P2P | Unrestricted RPC |
-| :--- | :---: | :---: |
-| **Mainnet** | `19743` | `19744` |
-| **Testnet** | `29743` | `29744` |
-| **Stagenet** | `39743` | `39744` |
+| Network | Clearnet P2P | Unrestricted RPC | ZMQ RPC |
+| :--- | :---: | :---: | :---: |
+| **Mainnet** | `19743` | `19744` | `19745` |
+| **Testnet** | `29743` | `29744` | `29745` |
+| **Stagenet** | `39743` | `39744` | `39745` |
 
 ## Limitations & Privacy Notes
 
 * **Peer zone isolation:** Clearnet peers do not share `.onion`/`.i2p` peer
   lists with anonymous zones, and vice versa.
-* **No fallback by default:** If `--tx-proxy` is configured and no outbound
-  anonymity-network peers are reachable, `ombred` will refuse to leak local
-  transactions over clearnet unless `--pad-transactions` / fallback behavior is
-  explicitly configured.
+* **No clearnet fallback:** When `--tx-proxy` is configured and no outbound
+  anonymity-network peers are reachable, `ombred` refuses to leak local
+  transactions over clearnet (pass `--pad-transactions` if you also want to pad
+  transaction sizes against traffic analysis).
 * **Clock accuracy:** Ombre enforces a strict **10-minute** future-timestamp
   limit. Keep NTP synchronized even when running behind Tor or I2P.
 

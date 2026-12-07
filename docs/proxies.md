@@ -78,7 +78,7 @@ ombred \
 ```bash
 ombre-wallet-cli \
   --proxy 127.0.0.1:9050 \
-  --daemon-address <ombre-rpc-node>.onion:19745
+  --daemon-address <ombre-rpc-node>.onion:19749
 ```
 
 See `docs/ANONYMITY_NETWORKS.md` for hidden-service `torrc` examples.

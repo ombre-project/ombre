@@ -4,15 +4,22 @@
 stream for low-latency integrations such as **P2Pool (`v4.18.1`)**, block
 explorers, and monitoring tools.
 
+## Default ZMQ Ports (`src/cryptonote_config.h`)
+
+| Network | Default ZMQ RPC Port | Recommended ZMQ Pub Port (`--zmq-pub`) |
+| :--- | :---: | :---: |
+| **Mainnet** | `19745` | `19746` |
+| **Testnet** | `29745` | `29746` |
+| **Stagenet** | `39745` | `39746` |
+
 ## Enabling ZMQ in `ombred`
 
 Launch `ombred` with `--zmq-pub` (Pub/Sub event stream) and/or `--zmq-rpc-bind-ip`
-/ `--zmq-rpc-bind-port` (confirm the default ZMQ port constants in
-`src/cryptonote_config.h` for your network):
+/ `--zmq-rpc-bind-port`:
 
 ```bash
-# Example local Pub/Sub binding for P2Pool or an explorer
-ombred --zmq-pub tcp://127.0.0.1:<ZMQ_PUB_PORT>
+# Example local Pub/Sub binding for P2Pool or an explorer (mainnet)
+ombred --zmq-pub tcp://127.0.0.1:19746
 ```
 
 Keep ZMQ endpoints bound to `127.0.0.1` unless explicitly firewalled for trusted

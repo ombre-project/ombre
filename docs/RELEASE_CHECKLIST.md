@@ -7,7 +7,7 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
 
 * [ ] Update `DEF_MONERO_VERSION` / Ombre version string and release codename
       in `src/version.cpp.in` (e.g., `2.0.0`, `"Phoenix"`).
-* [ ] Confirm `README.md`, `README.rst`, `docs/`, and `CHANGES.rst` reflect all
+* [ ] Confirm `README.md` and `docs/` reflect all
       breaking changes, ports, and build instructions.
 * [ ] Confirm zero leftover upstream Monero references (`monerod`, `18080`,
       `18081`, `MONERO_*`, Monero seeds/checkpoints) in user-facing docs and
@@ -45,8 +45,9 @@ exact release tag:
   * Built on Debian 13 using Bootlin `x86-64--musl--stable-2021.11-5` +
     `contrib/depends` (`NO_WALLET=1 NO_READLINE=1`), `-DARCH=x86-64`,
     `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DUSE_DEVICE_TREZOR=OFF`,
-    `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`,
-    `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.
+    `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`,
+    `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`,
+    `-DCMAKE_LINK_SEARCH_START_STATIC=ON`, `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.
   * Audit all 14 executables in `bin/`: zero `PT_INTERP` headers (`readelf -l`),
     `ldd` shows `not a dynamic executable` / `statically linked`.
   * Strip with `x86_64-pc-linux-musl-strip` and re-test `--version`.

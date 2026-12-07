@@ -84,7 +84,7 @@ Verified with tests/ombre/run-tests.py checks.
 
 ## Documentation & Translations
 
-* Update `README.md`, `README.rst`, and `docs/` whenever CLI flags, ports,
+* Update `README.md` and `docs/` whenever CLI flags, ports,
   build dependencies, or consensus constants change.
 * For CLI string translations, see `docs/README.i18n.md`.
 

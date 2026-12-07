@@ -2,14 +2,14 @@
 
 ## Background
 
-Monero makes use of a set of helper classes from a small library named
-[epee](https://github.com/monero-project/monero/tree/master/contrib/epee). Part
+Ombre makes use of a set of helper classes from a small library named
+[epee](https://sourceforge.net/p/ombre/code/ci/main/tree/contrib/epee). Part
 of this library implements a networking protocol called
-[Levin](https://github.com/monero-project/monero/blob/master/contrib/epee/include/net/levin_base.h),
+[Levin](https://sourceforge.net/p/ombre/code/ci/main/tree/contrib/epee/include/net/levin_base.h),
 which internally uses a storage format called [Portable
-Storage](https://github.com/monero-project/monero/tree/master/contrib/epee/include/storages).
+Storage](https://sourceforge.net/p/ombre/code/ci/main/tree/contrib/epee/include/storages).
 This format (amongst the rest of the
-[epee](https://github.com/monero-project/monero/tree/master/contrib/epee)
+[epee](https://sourceforge.net/p/ombre/code/ci/main/tree/contrib/epee)
 library), is undocumented - or rather relies on the code itself to serve as the
 documentation. Unfortunately, whilst the rest of the library is fairly
 straightforward to decipher, the Portable Storage is less-so.  Hence this
@@ -24,7 +24,7 @@ as little-endian.
 
 ### Varints
 
-Varints are used to pack integers in an portable and space optimized way. Varints are stored as little-endian integers, with the lowest 2 bits storing the amount of bytes required, which means the largest value integer that can be packed into 1 byte is 63
+Varints are used to pack integers in a portable and space optimized way. Varints are stored as little-endian integers, with the lowest 2 bits storing the amount of bytes required, which means the largest value integer that can be packed into 1 byte is 63
 (6 bits).
 
 #### Byte Sizes
@@ -36,7 +36,8 @@ Varints are used to pack integers in an portable and space optimized way. Varint
 | b10           | 4 bytes       | 16384 to 1073741823               |
 | b11           | 8 bytes       | 1073741824 to 4611686018427387903 |
 
-#### Represenations of Example Values
+#### Representations of Example Values
+
 |        Value         | Byte Representation (hex) |
 |----------------------|---------------------------|
 |                    0 | 00                        |
@@ -81,14 +82,14 @@ In total, the 9 byte header will look like this (in hex): `01 11 01 01 01 01 02 
 ### Section
 
 Next we have a root object (or section as the library calls it). This is a map
-of name-value pairs called [entries](#Entry). It starts with a count:
+of name-value pairs called [entries](#entry). It starts with a count:
 
 | Section       | Type      |
 |---------------|-----------|
 | Entry count   | varint    |
 
 
-Which is followed by the section's name-value [entries](#Entry) sequentially:
+Which is followed by the section's name-value [entries](#entry) sequentially:
 
 ### Entry
 
@@ -97,7 +98,7 @@ Which is followed by the section's name-value [entries](#Entry) sequentially:
 | Name              | section key           |
 | Type              | byte                  |
 | Count<sup>1</sup> | varint                |
-| Value(s)          | (type dependant data) |
+| Value(s)          | (type dependent data) |
 
 <sup>1</sup> Note, this is only present if the entry type has the array flag
 (see below).
@@ -132,7 +133,7 @@ This signals there are multiple *values* for the entry. Since only one bit is
 reserved for specifying an array, we can not directly represent nested arrays.
 However, you can place each of the inner arrays inside of a section, and make
 the outer array type `SERIALIZE_TYPE_OBJECT | SERIALIZE_FLAG_ARRAY`. Immediately following the type code byte is a varint specifying the length of the array.
-Finally, the all the elements are serialized in sequence with no padding and
+Finally, all the elements are serialized in sequence with no padding and
 without any type information. For example:
 
 <p style="padding-left:1em; font:italic larger serif">type, count,
@@ -145,7 +146,7 @@ an implementation chooses. For example, the integers can be in either big or
 little endian byte order.
 
 Entry values which are objects (i.e. `SERIALIZE_TYPE_OBJECT`), are stored as
-[sections](#Section).
+[sections](#section).
 
 Note, I have not yet seen the type `SERIALIZE_TYPE_ARRAY` in use. My assumption
 is this would be used for *untyped* arrays and so subsequent entries could be of
@@ -171,9 +172,9 @@ that most will be familiar with):
 
 This would translate to:
 
-![Epee binary storage format example](/docs/images/storage_binary_example.png)
+![Epee binary storage format example](https://sourceforge.net/p/ombre/code/ci/main/tree/docs/images/storage_binary_example.png?format=raw)
 
-## Monero specifics
+## Ombre specifics
 
 ### Entry values
 
@@ -186,12 +187,12 @@ These are stored as strings, `SERIALIZE_TYPE_STRING`.
 These can be arrays of standard integer types, strings or
 `SERIALIZE_TYPE_OBJECT`'s for structs.
 
-#### Links to some Monero struct definitions
+#### Links to some Ombre struct definitions
 
 - [Core RPC
-  definitions](https://github.com/monero-project/monero/blob/master/src/rpc/core_rpc_server_commands_defs.h)
+  definitions](https://sourceforge.net/p/ombre/code/ci/main/tree/src/rpc/core_rpc_server_commands_defs.h)
 - [CryptoNote protocol
-  definitions](https://github.com/monero-project/monero/blob/master/src/cryptonote_protocol/cryptonote_protocol_defs.h)
+  definitions](https://sourceforge.net/p/ombre/code/ci/main/tree/src/cryptonote_protocol/cryptonote_protocol_defs.h)
 
 
 
