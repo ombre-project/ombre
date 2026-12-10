@@ -4,9 +4,9 @@
 stream for low-latency integrations such as **P2Pool (`v4.18.1`)**, block
 explorers, and monitoring tools.
 
-## Default ZMQ Ports (`src/cryptonote_config.h`)
+## Default ZMQ RPC Ports (`src/cryptonote_config.h`)
 
-| Network | Default ZMQ RPC Port | Recommended ZMQ Pub Port (`--zmq-pub`) |
+| Network | Default ZMQ RPC Port | Example ZMQ Pub Port (`--zmq-pub`) |
 | :--- | :---: | :---: |
 | **Mainnet** | `19745` | `19746` |
 | **Testnet** | `29745` | `29746` |

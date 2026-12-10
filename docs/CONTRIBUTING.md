@@ -19,15 +19,17 @@ correctness, and full test reproducibility.
 ## Coding Standards
 
 Ombre follows the existing C++14/C++17 conventions inherited from Monero
-`v0.18.5.4` and standard-library-only Python 3 for Ombre tooling:
+`v0.18.5.4` and **Python 3.15+** for Ombre tooling:
 
 * **C++:** Match the surrounding file's indentation, brace style, and naming.
   Avoid introducing heavy third-party dependencies or hidden build abstractions.
-* **Python (`utils/ombre/`, `tests/ombre/`):** Keep Ombre utilities and
-  regression scripts self-contained using the Python standard library only.
+* **Python (`utils/ombre/`, `tests/ombre/`):** Target **Python 3.15+**. Keep
+  `utils/ombre/` utilities strictly standard-library only; `tests/ombre/`
+  functional tests and the 3.11 check may use `requests`, `psutil`, `monotonic`,
+  `pyzmq`, and `deepdiff`.
 * **Network & Brand Isolation:** Never introduce upstream Monero seed nodes,
   Monero checkpoints, Monero DNS Pulse/auto-update endpoints, `MONERO_*`
-  environment variables, or Ledger hardware-wallet dependencies.
+  environment variables, or hardware-wallet dependencies.
 * **Atomic Units:** Ombre uses **9 decimal places** (`1 OMB = 10^9` atomic
   units) and a hard cap of `1,000,000,000 OMB` (`10^18` atomic units) with zero
   tail emission. Verify all monetary math uses 64-bit integer arithmetic without
@@ -49,23 +51,25 @@ Any change touching `src/cryptonote_basic/`, `src/cryptonote_core/`,
 ## Building & Testing Before Submitting
 
 Verify your changes compile cleanly and pass both upstream and Ombre regression
-suites (see `docs/COMPILING_DEBUGGING_TESTING.md`):
+suites using **Python 3.15+** (see `docs/COMPILING_DEBUGGING_TESTING.md`):
 
 ```bash
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
-cmake --build build/tests -j4 \
+cmake --build build/tests -j4 --target \
   unit_tests core_tests make_test_signature cpu_power_test \
   hash-tests hash-target-tests cncrypto-tests cnv4-jit-tests \
   difficulty-tests block_weight monero-wallet-crypto-bench
 
-python3 tests/ombre/run-tests.py unit
-python3 tests/ombre/run-tests.py ctest
-python3 tests/ombre/run-tests.py checks
+python3.15 tests/ombre/run-tests.py unit
+python3.15 tests/ombre/run-tests.py ctest
+python3.15 tests/ombre/run-tests.py checks
 ```
 
 * Add targeted regression checks under `tests/ombre/` for any Ombre-specific
   bug fix or protocol rule.
-* Functional RPC tests require at least **4.5 GB** available RAM.
+* Functional RPC tests and the 3.11 check require at least **4.5 GB** available
+  RAM and the Python 3.15 packages `requests`, `psutil`, `monotonic`, `pyzmq`,
+  and `deepdiff`.
 
 ## Commit Messages
 
@@ -79,21 +83,19 @@ Checks the legacy header signature before opening the wallet container so
 Ombre 1.x users cannot accidentally corrupt old .keys files when pointing
 v2.0.0 at an existing wallet path.
 
-Verified with tests/ombre/run-tests.py checks.
+Verified with python3.15 tests/ombre/run-tests.py checks.
 ```
 
 ## Documentation & Translations
 
-* Update `README.md` and `docs/` whenever CLI flags, ports,
-  build dependencies, or consensus constants change.
-* For CLI string translations, see `docs/README.i18n.md`.
+* Update `README.md` and `docs/` whenever CLI flags, ports, build dependencies,
+  or consensus constants change.
+* For wallet CLI string translations, see `docs/README.i18n.md`.
 
 ## Security Vulnerability Reporting
 
 Do **not** open public tickets or public mailing-list posts for unpatched
 consensus, cryptographic, P2P denial-of-service, or wallet fund-loss
-vulnerabilities. Report security issues privately to the Ombre maintainers via
-the security contact published on `ombre.network`, including reproduction steps
-and affected commit hashes.
-
-
+vulnerabilities. Report security issues privately to the Ombre maintainers at
+`yoosofan@gmx.com`, including reproduction steps and affected commit
+hashes.

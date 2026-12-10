@@ -7,19 +7,21 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
 
 * [ ] Update `DEF_MONERO_VERSION` / Ombre version string and release codename
       in `src/version.cpp.in` (e.g., `2.0.0`, `"Phoenix"`).
-* [ ] Confirm `README.md` and `docs/` reflect all
-      breaking changes, ports, and build instructions.
+* [ ] Confirm `README.md` and `docs/` reflect all breaking changes, ports, and
+      build instructions.
 * [ ] Confirm zero leftover upstream Monero references (`monerod`, `18080`,
       `18081`, `MONERO_*`, Monero seeds/checkpoints) in user-facing docs and
       configs (`utils/conf/ombred.conf`, `utils/systemd/ombred.service`).
 
-## 2. Full Test Suite Gate (100% Pass Required)
+## 2. Full Test Suite Gate (All Suites Passing)
 
 * [ ] Build all test binaries from a clean directory with `-DBUILD_TESTS=ON`.
-* [ ] Run and record 100% pass across all suites:
-  * `python3 tests/ombre/run-tests.py unit` (unit tests)
-  * `python3 tests/ombre/run-tests.py ctest` (CTest suites)
-  * `python3 tests/ombre/run-tests.py checks` (custom Ombre regression checks)
+* [ ] Run and record clean passes across all suites using **Python 3.15+**
+      (install `requests`, `psutil`, `monotonic`, `pyzmq`, and `deepdiff` for
+      functional RPC tests and the 3.11 check):
+  * `python3.15 tests/ombre/run-tests.py unit` (unit tests)
+  * `python3.15 tests/ombre/run-tests.py ctest` (CTest suites)
+  * `python3.15 tests/ombre/run-tests.py checks` (custom Ombre regression checks)
   * Core tests (`core_tests`) and functional RPC tests (4.5 GB+ RAM host)
 * [ ] Verify `utils/ombre/legacy.py` and `utils/ombre/block1.py` deterministic
       outputs match expected test vectors on Python 3.15+.
@@ -38,27 +40,27 @@ git push origin main v2.0.0
 
 ## 4. Portable Release Builds
 
-Build from a clean recursive clone (`git clone --recursive`) checked out at the
-exact release tag:
+Build from a clean clone (`git clone https://git.code.sf.net/p/ombre/code ombre`)
+checked out at the exact release tag:
 
 * [ ] **Linux `x86_64` (Universal Static `musl`):**
   * Built on Debian 13 using Bootlin `x86-64--musl--stable-2021.11-5` +
-    `contrib/depends` (`NO_WALLET=1 NO_READLINE=1`), `-DARCH=x86-64`,
-    `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DUSE_DEVICE_TREZOR=OFF`,
-    `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`,
+    `contrib/depends`, `-DARCH=x86-64`, `-DSTACK_TRACE=OFF`,
+    `-DUSE_READLINE=OFF`, `-DUSE_DEVICE_TREZOR=OFF`, `-DSTATIC=ON`,
+    `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`,
     `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`,
     `-DCMAKE_LINK_SEARCH_START_STATIC=ON`, `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.
   * Audit all 14 executables in `bin/`: zero `PT_INTERP` headers (`readelf -l`),
     `ldd` shows `not a dynamic executable` / `statically linked`.
   * Strip with `x86_64-pc-linux-musl-strip` and re-test `--version`.
   * Package as `ombre-linux-x64-v2.0.0.tar.bz2`.
-* [ ] **Windows `x86_64` (MSYS2 MINGW64, when ready):**
-  * Built with `-DSTATIC=ON -DBUILD_64=ON -DARCH=x86-64 -DUSE_DEVICE_TREZOR=OFF`.
+* [ ] **Windows `x86_64` (MSYS2 MINGW64 — untested on `v2.0.0`, when ready):**
+  * Built with `make USE_SINGLE_BUILDDIR=1 release-static-win64`.
   * Confirm no stray MinGW DLL dependencies (`objdump -p ombred.exe | grep "DLL Name"`).
   * Package as `ombre-win-x64-v2.0.0.zip`.
-* [ ] **macOS `arm64` / `x86_64` (when ready):**
+* [ ] **macOS `arm64` / `x86_64` (untested on `v2.0.0`, when ready):**
   * Built with `-DARCH=armv8-a` (`arm64`) and/or `-DARCH=x86-64` (Intel) against `openssl@3`.
-  * Package as `ombre-macos-arm64-v2.0.0.tar.bz2` and `ombre-macos-x64-v2.0.0.tar.bz2`.
+  * Package as `ombre-mac-armv8-v2.0.0.tar.bz2` and `ombre-mac-x64-v2.0.0.tar.bz2`.
 
 ## 5. Checksums, GPG Signature, and SourceForge FRS Upload
 
@@ -78,7 +80,7 @@ gpg --verify build/sf-release/v2.0.0/SHA256SUMS.txt.asc \
       overwrite an already-published filename).
 * [ ] In SourceForge File Manager (`i` icon):
   * Set **Default download for** -> **Linux** (`ombre-linux-x64-v2.0.0.tar.bz2`),
-    **Windows** (`.zip`), and **Mac** (`macos-arm64`).
+    **Windows** (`ombre-win-x64-v2.0.0.zip`), and **Mac** (`ombre-mac-armv8-v2.0.0.tar.bz2`).
   * Check **Exclude stats** on `SHA256SUMS.txt`, `SHA256SUMS.txt.asc`, and `README.rst`.
 
 ## 6. Post-Release Verification
@@ -88,5 +90,3 @@ gpg --verify build/sf-release/v2.0.0/SHA256SUMS.txt.asc \
       `gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`.
 * [ ] Test `/files/latest/download` OS routing with `curl -sI -A ...`.
 * [ ] Publish release notes and checksums on `ombre.network`.
-
-

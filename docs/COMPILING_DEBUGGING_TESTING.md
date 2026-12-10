@@ -29,7 +29,7 @@ cmake -S . -B build/dev \
 cmake --build build/dev -j4 --target unit_tests
 ```
 
-*(Note: Ledger support is removed from Ombre (`USE_DEVICE_LEDGER=0`).)*
+*(Note: Neither Ledger nor Trezor hardware wallets are supported in Ombre.)*
 
 ## Portable vs. Native CPU Targets
 
@@ -50,7 +50,7 @@ Docker or system modifications:
    toolchain (`GCC 10.3.0` + `musl`) into `build/toolchain/` and **append**
    `build/toolchain/bin` to the end of `PATH` (never prepend, to avoid shadowing
    host `python3`).
-2. Build `contrib/depends` with `BUILD=x86_64-pc-linux-gnu HOST=x86_64-pc-linux-musl NO_WALLET=1 NO_READLINE=1`
+2. Build `contrib/depends` with `BUILD=x86_64-pc-linux-gnu HOST=x86_64-pc-linux-musl`
    and override `x86_64_linux_*`, `linux_*`, and `host_*` compiler variables
    (never bare `CC`/`CXX`, which breaks `native_ccache`).
 3. Configure CMake with the generated `toolchain.cmake` plus:
@@ -93,28 +93,31 @@ enable verbose categories via `OMBRE_LOGS` (replaces `MONERO_LOGS`):
 OMBRE_LOGS="*:WARNING,cn:DEBUG,net.p2p:INFO" ./build/debug/bin/ombred --testnet
 ```
 
-Always shut down `ombred` cleanly (`exit` or `SIGINT`/`SIGTERM`) rather than
-`kill -9` so LMDB flushes cleanly.
+Shut down `ombred` cleanly (`exit` or `SIGINT`/`SIGTERM`) rather than `kill -9`
+so LMDB flushes cleanly.
 
 ## Running the Ombre Test Suite
 
 Ombre ships an isolated test runner at `tests/ombre/run-tests.py` covering
-upstream Monero suites and Ombre-specific regression checks:
+upstream Monero suites and Ombre-specific regression checks. The runner
+requires **Python 3.15+** (Debian 13's system `python3` is 3.13, so invoke
+`python3.15` explicitly):
 
 ```bash
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
-cmake --build build/tests -j4 \
+cmake --build build/tests -j4 --target \
   unit_tests core_tests make_test_signature cpu_power_test \
   hash-tests hash-target-tests cncrypto-tests cnv4-jit-tests \
   difficulty-tests block_weight monero-wallet-crypto-bench
 
 # Run suites via the Ombre test runner
-python3 tests/ombre/run-tests.py unit
-python3 tests/ombre/run-tests.py ctest
-python3 tests/ombre/run-tests.py checks
+python3.15 tests/ombre/run-tests.py unit
+python3.15 tests/ombre/run-tests.py ctest
+python3.15 tests/ombre/run-tests.py checks
 ```
 
-* **Functional RPC tests:** Require at least **4.5 GB** available RAM.
+* **Functional RPC tests and the 3.11 check:** Require at least **4.5 GB**
+  available RAM and the Python 3.15 packages `requests`, `psutil`, `monotonic`,
+  `pyzmq`, and `deepdiff`.
 * **Legacy 1.x claim utilities:** Test `utils/ombre/legacy.py` and
   `utils/ombre/block1.py` with Python 3.15+ (standard library only).
-

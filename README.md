@@ -1,11 +1,13 @@
 # Ombre ("Phoenix" v2.0.0)
 
-Copyright (c) 2018-2026, The Ombre Project  
+Copyright (c) 2018-2026, The Ombre Project
 Copyright (c) 2014-2026, The Monero Project
+
+> **Status:** In development — no public mainnet or testnet is running yet. Mainnet currently has no seed nodes and uses a year-2100 launch placeholder, so no block after Block 1 can be mined on mainnet until launch. Public testnet is planned for Phase 5; the mainnet node, wallet, and mining commands below apply after launch.
 
 **Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**.
 
-Continuing the original Ombre mission—a fast **60-second** privacy coin with **no ICO, no premine, and no masternodes**—**Ombre "Phoenix" `v2.0.0`** upgrades the entire protocol to modern Monero cryptography (RingCT, Bulletproofs+, View Tags, CLSAG, RandomX) while removing the legacy 1.x development tax completely so **100% of mined block rewards go to miners**.
+Continuing the original Ombre mission—a fast **60-second** privacy coin with **no ICO, no developer premine, and no masternodes**—**Ombre "Phoenix" `v2.0.0`** upgrades the protocol to modern Monero cryptography (RingCT, Bulletproofs+, View Tags, CLSAG, RandomX) while removing the legacy 1.x development tax completely so **100% of mined block rewards go to miners**. Block 1 only re-issues the balances of verified legacy Ombre 1.x holders; legacy 1.x dev-fund addresses are excluded.
 
 ---
 
@@ -34,19 +36,19 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 | **Maximum Supply** | Uncapped (0.6 XMR tail emission) | **`1,000,000,000 OMB` hard cap** | Fixed 1 billion supply with **zero tail emission**. |
 | **Emission Formula** | `(2^64 - 1 - A) >> 19`, min `0.6 XMR` | `floor((10^18 - A) / 50,000,000)` | Smooth exponential decay (~65.94-year half-life), no abrupt halving cliffs. |
 | **Block Target** | 120 seconds | **60 seconds** | Faster confirmations (1,440 blocks/day; 525,600 blocks/year). |
-| **Proof of Work** | RandomX v1 (`rx/0`, salt `"RandomX\x03"`) | **RandomX v1 (`"OmbreRX1"` salt)** | Keeps audited RandomX v1 VM/JIT intact while blocking stock `rx/0` botnets and hash-rental attacks. |
-| **Hard Fork Baseline** | HF v1 -> v16 across chain history | **HF v16 active from Block 1** | Enables CLSAG, Bulletproofs+, View Tags, and 16-ring size from genesis without legacy fork debt. |
+| **Proof of Work** | RandomX v1 (`rx/0`, salt `"RandomX\x03"`) | **RandomX v1 (`"OmbreRX1"` salt)** | Keeps audited RandomX v1 VM/JIT intact while keeping unmodified stock `rx/0` miners off the network and making commodity `rx/0` hash-rental attacks harder. |
+| **Hard Fork Baseline** | HF v1 -> v16 across chain history | **HF v16 active from Block 1** | Enables CLSAG, Bulletproofs+, View Tags, and 16-ring size from Block 1 without legacy fork debt. |
 | **Future Timestamp Limit** | 2 hours (`7200 s`) | **10 minutes (`600 s`)** | Tighter protection against timestamp manipulation on a 60-second chain. |
 | **Unlock Windows** | 10 blocks (tx) / 60 blocks (coinbase) | **10 blocks (~10 min) / 60 blocks (~60 min)** | Preserves block-count security at half the wall-clock wait time. |
 | **Developer Fee / Tax** | 0% | **0%** | 100% of every mined block reward goes directly to the miner. |
-| **Mainnet Ports (P2P / RPC)** | `18080` / `18081` | **`19743`** / **`19744`** | Complete P2P and RPC port isolation from Monero nodes. |
-| **Testnet Ports (P2P / RPC)** | `28080` / `28081` | **`29743`** / **`29744`** | Isolated testnet ports. |
-| **Stagenet Ports (P2P / RPC)** | `38080` / `38081` | **`39743`** / **`39744`** | Isolated stagenet ports. |
+| **Mainnet Default Ports (P2P / RPC / ZMQ RPC)** | `18080` / `18081` / `18082` | **`19743`** / **`19744`** / **`19745`** | Complete P2P, RPC, and ZMQ port isolation from Monero nodes. |
+| **Testnet Default Ports (P2P / RPC / ZMQ RPC)** | `28080` / `28081` / `28082` | **`29743`** / **`29744`** / **`29745`** | Isolated testnet default ports. |
+| **Stagenet Default Ports (P2P / RPC / ZMQ RPC)** | `38080` / `38081` / `38082` | **`39743`** / **`39744`** / **`39745`** | Isolated stagenet default ports. |
 | **Address Prefixes (Mainnet)** | `4...` / `8...` | **Primary `2...` / Subaddress `3...`** | Visually distinct addresses preventing accidental cross-chain sends. |
 | **Binaries & Data Dir** | `monerod`, `monero-*`, `~/.bitmonero` | **`ombred`, `ombre-*`, `~/.ombre`** | Full binary, service, config, and directory separation. |
 | **Environment Variables** | `MONERO_*` | **`OMBRE_*`** | All runtime variables renamed (`OMBRE_LOGS`, `OMBRE_RANDOMX_FULL_MEM`, `OMBRE_USE_SOFTWARE_AES`). |
-| **Upstream Monero Services** | Monero seeds, checkpoints, DNS Pulse, auto-update | **Removed** | Eliminates accidental connections or telemetry to Monero infrastructure. |
-| **Hardware Wallets** | Ledger + Trezor | **Ledger removed** (`USE_DEVICE_LEDGER=0`) | Removes `libhidapi` dependency and Monero-specific Ledger app coupling. |
+| **Upstream Monero Services** | Monero seeds, checkpoints, DNS Pulse, auto-update | **Removed** | Prevents accidental connections to Monero infrastructure. |
+| **Hardware Wallets** | Ledger + Trezor | **Neither Ledger nor Trezor supported** | Removes `libhidapi` dependency and Monero-specific hardware-wallet coupling. |
 | **Legacy 1.x Support** | N/A | **Deterministic Block 1 claims + safe rejection** | Allows verifiable 1.x balance recovery while refusing to corrupt legacy LMDB/wallet files. |
 
 ---
@@ -54,7 +56,7 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 ## Changes vs. Legacy Ombre 1.x
 
 * **Modern Privacy Core:** Replaces the legacy CryptoNote 1.x codebase with Monero `v0.18.5.4` (CLSAG ring signatures, Bulletproofs+, View Tags, mandatory RingCT, modern P2P/Dandelion++).
-* **0% Development Reward:** Legacy Ombre 1.x unlocked a dynamic project development reward starting at 6% of each block reward and decaying to 0% over 10 years (up to 2% of total supply). **Ombre `v2.0.0` removes the dev fund completely.**
+* **0% Development Reward:** Legacy Ombre 1.x unlocked a dynamic project development reward starting at 6% of each block reward and decaying to 0% over 10 years (up to 2% of total supply). **Ombre `v2.0.0` removes the dev fund completely**, and legacy 1.x dev-fund addresses are excluded from Block 1 claims.
 * **RandomX PoW (`"OmbreRX1"`):** Moves from legacy CryptoNight variants to CPU-friendly, ASIC-resistant RandomX v1 with Ombre's dedicated Argon2 salt.
 * **Clean Genesis + Verifiable Legacy Claims:** Replaces the stagnant legacy chain with a fresh HF v16 blockchain and deterministic Block 1 legacy claim support.
 
@@ -65,8 +67,9 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 ### Monetary Constants
 
 * **Maximum Supply (`M`):** `1,000,000,000 OMB` (`10^18` atomic units)
-* **Block 1 Legacy Claims (`A_1`):** Deterministic claim output for verified legacy Ombre 1.x holders (*illustrative value used below: `100,000,000 OMB` = `10^17` atomic units; exact final `A_1` depends on completed legacy claims*)
-* **Mineable Supply (`M - A_1`):** `900,000,000 OMB` (under the 100M illustrative example)
+* **Genesis Block 0 Reward:** `20 OMB` (`20,000,000,000` atomic units)
+* **Block 1 Legacy Claims (`A_1`):** Deterministic claim output for verified legacy Ombre 1.x holders, excluding 1.x dev-fund addresses (*illustrative value used below: `100,000,000 OMB` = `10^17` atomic units; exact final `A_1` depends on completed legacy claims*)
+* **Mineable Supply from Block 2 Onward (`M - 20 OMB - A_1`):** `899,999,980 OMB` (under the 100M illustrative example)
 * **Atomic Unit Precision:** 9 decimal places (`1 OMB = 10^9` atomic units)
 * **Emission Divisor (`D`):** `50,000,000`
 * **Block Target (`T`):** 60 seconds (`1,440` blocks/day; `525,600` blocks/year at 365 days/year)
@@ -74,8 +77,9 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 
 ### Emission Formula
 
+* **Block 0 (Genesis):** Mints `20 OMB`.
 * **Block 1 (Legacy Claims):** Mints the verified legacy claim total `A_1` atomically inside Block 1. Because `A_1` is counted inside already-generated coins, legacy claims never inflate the `1,000,000,000 OMB` cap.
-* **Block `n >= 2` (Proof-of-Work Mining):** Given the cumulative already-generated supply `A(n-1)` (in atomic units, including `A_1`), the exact consensus base block reward is:
+* **Block `n >= 2` (Proof-of-Work Mining):** Given the cumulative already-generated supply `A(n-1)` (in atomic units, including Block 0's `20 OMB` and Block 1's `A_1`), the exact consensus base block reward is:
 
 ```text
 R(n) = floor( (10^18 - A(n-1)) / 50,000,000 )    [in atomic units]
@@ -88,7 +92,7 @@ A(k) ~= M - (M - A_1) * exp(-k / 50,000,000)
 R(k) ~= ((M - A_1) / 50,000,000) * exp(-k / 50,000,000)
 ```
 
-Under the illustrative `A_1 = 100,000,000 OMB` assumption, Block 2 starts at **`18.000000000 OMB/block`** (`25,920 OMB/day`). If the final verified `A_1` differs, Block 2 starts automatically at `20 * (1 - A_1 / 10^18) OMB` and all mined supply figures scale linearly by `(1 - A_1 / 10^18)`.
+Under the illustrative `A_1 = 100,000,000 OMB` assumption, Block 2 pays exactly **`17.999999600 OMB`** (`floor((10^18 - 10^17 - 20*10^9) / 50,000,000)`, because genesis Block 0 paid `20 OMB`, or roughly `25,920 OMB/day`). Under this 100M example, Block 1 claims represent about **91%** of circulating coins after Year 1 and **53%** after Year 10, with PoW-mined coins catching up to Block 1 claims after about **11 years** (~11.2 years). If the final verified `A_1` differs, Block 2 starts at `floor((10^18 - 20*10^9 - A_1) / 50,000,000)` atomic units and all subsequent mined supply figures scale proportionally.
 
 ### Emission Chart (Illustrative 100M Block 1)
 
@@ -113,10 +117,9 @@ Year    Total Supply (% of 1B Cap)                              Reward/blk
  500    [####====================================]  99.5%        0.09 OMB
 ```
 
-
 ### Emission Schedule Table (Illustrative `A_1 = 100M OMB`, 525,600 Blocks/Year)
 
-> **Note:** The `100,000,000 OMB` Block 1 legacy claim total below is an illustrative placeholder. Final figures update automatically once the legacy claim window closes and `A_1` is finalized.
+> **Note:** The `100,000,000 OMB` Block 1 legacy claim total below is an illustrative placeholder. Final figures update once the legacy claim window closes and `A_1` is finalized. Values are rounded to 4 decimal places for reward (Block 2 exact reward is `17.999999600 OMB`) and nearest whole OMB for supply.
 
 | Year | Block Height | Block Reward (OMB) | Mined Supply (OMB) | Total Supply incl. Block 1 (OMB) | % of 1B Cap | Remaining Supply (OMB) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -141,16 +144,27 @@ Year    Total Supply (% of 1B Cap)                              Reward/blk
 ## Legacy 1.x Migration & Data Safety
 
 * **Non-Destructive Legacy Protection:** `ombred` refuses to open legacy Ombre `1.x` LMDB databases (`data.mdb`) and `ombre-wallet-cli` refuses legacy `1.x` `.keys` wallet files **without modifying or corrupting them**. Even so, back up legacy directories or launch `ombred` with `--data-dir /path/to/ombre-v2`.
-* **Deterministic Block 1 Claims:** Legacy holders can verify and prepare claims using the standalone Python 3.15+ (standard library only) utilities in `utils/ombre/legacy.py` and `utils/ombre/block1.py`.
+* **Deterministic Block 1 Claims (`utils/ombre/legacy.py` and `utils/ombre/block1.py`, Python 3.15+ standard library only):**
+  * **Paid to the same keys:** Each claim is paid to the Ombre `v2.0.0` address that shares the legacy address's keys. Print the corresponding Ombre address with:
+    ```bash
+    python3.15 utils/ombre/legacy.py address <legacy address>
+    ```
+  * **Spendable from Block 61:** Claim outputs unlock after the standard 60-block coinbase lock window and can be spent starting at Block 61.
+  * **Public manifest and amounts:** The published claims manifest lists every claiming address alongside its amount, and Block 1 outputs display claim amounts publicly on-chain.
+  * **Independent manifest verification:** Anyone can rebuild Block 1's claims transaction from the published manifest and compare the resulting hash against `BLOCK1_CLAIMS_TX_HASH` in `src/cryptonote_config.h`:
+    ```bash
+    python3.15 utils/ombre/block1.py hash --network <mainnet|testnet|stagenet> --manifest <manifest.txt>
+    ```
+  * **Offline seed and private-key safety:** Always run `legacy.py seed` **offline** and keep its output private—for legacy 14-word seeds (which have no native mnemonic counterpart in `ombre-wallet-cli`), `legacy.py seed` prints your raw private spend and view keys for `--generate-from-keys`. Never type or paste a wallet seed into any website.
 
 ---
 
 ## Building from Source
 
-Always clone recursively so submodules (`external/randomx`, `external/rapidjson`, `external/supercop`, `external/trezor-common`) are fetched:
+Clone the repository (`external/` is tracked directly in the repository; there are no Git submodules):
 
 ```bash
-git clone --recursive https://git.code.sf.net/p/ombre/code ombre
+git clone [https://git.code.sf.net/p/ombre/code](https://git.code.sf.net/p/ombre/code) ombre
 cd ombre
 ```
 
@@ -178,9 +192,9 @@ cmake -S . -B build/release \
 cmake --build build/release -j4
 ```
 
-*(For portable `x86_64` binaries that run on older CPUs, replace `-DARCH=native` with `-DARCH=x86-64`. For universal zero-`glibc` static Linux releases compatible with Debian 10–13, Ubuntu 18.04–26.04, RHEL/Rocky 8–10, Fedora, Arch, openSUSE, and Alpine, build with the self-contained Bootlin `musl` toolchain and `contrib/depends` using `NO_WALLET=1 NO_READLINE=1`, `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`, `-DCMAKE_LINK_SEARCH_START_STATIC=ON`, and `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.)*
+*(For portable `x86_64` binaries that run on older CPUs, replace `-DARCH=native` with `-DARCH=x86-64`. For universal zero-`glibc` static Linux releases targeting broad distro compatibility across Debian 10–13, Ubuntu 18.04–26.04, RHEL/Rocky 8–10, Fedora, Arch, openSUSE, and Alpine, build with the self-contained Bootlin `musl` toolchain and `contrib/depends` using `-DSTACK_TRACE=OFF`, `-DUSE_READLINE=OFF`, `-DSTATIC=ON`, `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`, `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`, `-DCMAKE_LINK_SEARCH_START_STATIC=ON`, and `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.)*
 
-### Windows (64-bit via MSYS2 MINGW64)
+### Windows (64-bit via MSYS2 MINGW64 — Untested on `v2.0.0`)
 
 Install [MSYS2](https://www.msys2.org/) to `C:\msys64`, open **MSYS2 MINGW64**, update with `pacman -Syu`, then run:
 
@@ -191,13 +205,10 @@ pacman -S --needed git make \
   mingw-w64-x86_64-zeromq mingw-w64-x86_64-libsodium \
   mingw-w64-x86_64-unbound mingw-w64-x86_64-ccache
 
-cmake -G "MSYS Makefiles" -S . -B build/release-win64 \
-      -DCMAKE_BUILD_TYPE=Release -DSTATIC=ON -DBUILD_64=ON \
-      -DARCH=x86-64 -DBUILD_TESTS=OFF -DUSE_DEVICE_TREZOR=OFF
-cmake --build build/release-win64 -j4
+make USE_SINGLE_BUILDDIR=1 release-static-win64
 ```
 
-### macOS (Intel `x86_64` & Apple Silicon `arm64`)
+### macOS (Intel `x86_64` & Apple Silicon `arm64` — Untested on `v2.0.0`)
 
 ```bash
 xcode-select --install
@@ -221,6 +232,8 @@ All 14 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet
 
 ## Running a Node, Wallet, and Solo Mining
 
+*(Mainnet commands below apply once mainnet launches; see the status note at the top of this file.)*
+
 ### Hardware & Operational Requirements
 
 * **System clock:** Keep NTP active (`systemd-timesyncd` or `chrony`). Ombre enforces a strict **10-minute future-timestamp limit**.
@@ -243,7 +256,7 @@ Write down the 25-word mnemonic seed offline. Primary mainnet addresses start wi
 
 ### Solo Mine Directly with `ombred` (Machines with 8 GB+ RAM)
 
-Optional on Linux (15–30% faster RandomX hashing):
+Optional on Linux (typically 15–30% faster RandomX hashing):
 
 ```bash
 sudo sysctl -w vm.nr_hugepages=1280
@@ -257,7 +270,7 @@ OMBRE_RANDOMX_FULL_MEM=1 ./build/release/bin/ombred \
   --mining-threads 4
 ```
 
-Inside the interactive daemon console, use `status`, `mining_status`, `show_hr`, `stop_mining`, and `exit` (always shut down cleanly rather than killing LMDB with `kill -9`). A sample configuration file ships in `utils/conf/ombred.conf` and a systemd unit in `utils/systemd/ombred.service`.
+Inside the interactive daemon console, use `status`, `mining_status`, `show_hr`, `stop_mining`, and `exit` (shut down cleanly rather than killing LMDB with `kill -9`). A sample configuration file ships in `utils/conf/ombred.conf` and a systemd unit in `utils/systemd/ombred.service`.
 
 ---
 
@@ -270,26 +283,27 @@ Inside the interactive daemon console, use `status`, `mining_status`, `show_hr`,
 | `OMBRE_USE_SOFTWARE_AES=1` | Forces software AES on CPUs or VMs without hardware AES-NI. |
 | `DNS_PUBLIC=tcp://9.9.9.9` | Routes DNSSEC lookups over TCP if a local router strips DNSSEC responses. |
 
-Keep unrestricted RPC (`19744`) bound to `127.0.0.1`. If exposing a public wallet node, bind a separate restricted RPC port (`--rpc-restricted-bind-ip 0.0.0.0 --rpc-restricted-bind-port 19749 --confirm-external-bind`).
+Default mainnet ports in `src/cryptonote_config.h` are `19743` (P2P), `19744` (unrestricted RPC), and `19745` (ZMQ RPC). Keep unrestricted RPC (`19744`) bound to `127.0.0.1`. If exposing a public wallet node, bind a separate restricted RPC port (for example, `--rpc-restricted-bind-ip 0.0.0.0 --rpc-restricted-bind-port 19749 --confirm-external-bind`).
 
 ---
 
 ## Testing & Verification Suite
 
-Ombre includes both upstream Monero tests and an isolated Ombre regression suite (`tests/ombre/run-tests.py`, requires 4.5 GB+ RAM for functional RPC tests):
+Ombre includes both upstream Monero tests and an isolated Ombre regression suite (`tests/ombre/run-tests.py`, requiring **Python 3.15+**). Functional RPC tests require at least **4.5 GB** available RAM, and both the functional tests and the 3.11 check require the Python 3.15 packages `requests`, `psutil`, `monotonic`, `pyzmq`, and `deepdiff`:
 
 ```bash
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
-cmake --build build/tests -j4 unit_tests core_tests make_test_signature cpu_power_test \
+cmake --build build/tests -j4 --target \
+  unit_tests core_tests make_test_signature cpu_power_test \
   hash-tests hash-target-tests cncrypto-tests cnv4-jit-tests \
   difficulty-tests block_weight monero-wallet-crypto-bench
 
-python3 tests/ombre/run-tests.py unit
-python3 tests/ombre/run-tests.py ctest
-python3 tests/ombre/run-tests.py checks
+python3.15 tests/ombre/run-tests.py unit
+python3.15 tests/ombre/run-tests.py ctest
+python3.15 tests/ombre/run-tests.py checks
 ```
 
-Verified release baseline: **1,270 unit tests**, **18 CTest suites**, **175 core tests**, **19 functional RPC tests**, and **21 custom Ombre regression scripts (297 checks)** at 100% pass.
+Phase 3 test gate at `a4f26f6fe` (excluding network-dependent DNS tests): **1,270 unit tests**, **18 CTest suites**, **175 core tests**, **19 functional RPC tests**, and **21 custom Ombre regression scripts (297 checks)** passed.
 
 ---
 
@@ -299,7 +313,7 @@ Planned and in-progress companion ports for Ombre "Phoenix" `v2.0.0`:
 * **XMRig** — `"OmbreRX1"` Argon2 salt support (including explicit light-mode mining for low-RAM machines)
 * **P2Pool (`v4.18.1`)** — Decentralized pool mining for Ombre
 * **Onion Blockchain Explorer** — Privacy-preserving block explorer
-* **Browser SPV Wallet** — Lightweight client-side wallet
+* **Browser Light Wallet** — Lightweight client-side wallet
 * **Website & Documentation** — Multilingual static site (`ombre.network`)
 
 ---
