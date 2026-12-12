@@ -164,7 +164,7 @@ Year    Total Supply (% of 1B Cap)                              Reward/blk
 Clone the repository (`external/` is tracked directly in the repository; there are no Git submodules):
 
 ```bash
-git clone [https://git.code.sf.net/p/ombre/code](https://git.code.sf.net/p/ombre/code) ombre
+git clone https://git.code.sf.net/p/ombre/code ombre
 cd ombre
 ```
 
@@ -294,7 +294,7 @@ Ombre includes both upstream Monero tests and an isolated Ombre regression suite
 ```bash
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
 cmake --build build/tests -j4 --target \
-  unit_tests core_tests make_test_signature cpu_power_test \
+  unit_tests test_notifier core_tests make_test_signature cpu_power_test \
   hash-tests hash-target-tests cncrypto-tests cnv4-jit-tests \
   difficulty-tests block_weight monero-wallet-crypto-bench
 

@@ -106,7 +106,7 @@ requires **Python 3.15+** (Debian 13's system `python3` is 3.13, so invoke
 ```bash
 cmake -S . -B build/tests -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON
 cmake --build build/tests -j4 --target \
-  unit_tests core_tests make_test_signature cpu_power_test \
+  unit_tests test_notifier core_tests make_test_signature cpu_power_test \
   hash-tests hash-target-tests cncrypto-tests cnv4-jit-tests \
   difficulty-tests block_weight monero-wallet-crypto-bench
 
