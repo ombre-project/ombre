@@ -3,7 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 2.4 check (v4: runs before and after the renames of commit 2.5a). Standard library only; needs Python 3.15 or newer.
+# Commit 2.4 check (v5: runs before and after commit 3.14, from which on the daemon no longer logs the number of its
+# seed nodes; v4: runs before and after the renames of commit 2.5a). Standard library only; needs Python 3.15 or newer.
 # Checks that no Monero network service is left: no seed nodes, DNS seeds, Tor/I2P seeds, MoneroPulse domains,
 # update addresses, donation address, checkpoints or precomputed block hashes inside any program in the bin
 # folder; that mainnet block 1 is accepted now that Monero's height-1 checkpoint is gone, while block 2 still
@@ -299,13 +300,15 @@ try:
                "--data-dir", f"{TMP}/online", "--log-file", olog,
                "--log-level", "0,net.p2p:DEBUG,net.dns:DEBUG,updates:DEBUG"], "online")
     wait_rpc(MAINNET_RPC, "get_info")
-    seeds, updates_checked = None, False
+    # The daemon logs every seed node it knows ("Seed node: ..."), and "Failed to connect to any, trying seeds"
+    # each time it has no peer to connect to and turns to them. Until commit 3.14 it also logged their number.
+    counted, turned_to_seeds, updates_checked = [], False, False
     for _ in range(120):
         text = open(olog, errors="replace").read()
-        m = re.findall(r"Number of seed nodes: (\d+)", text)
-        seeds = int(m[0]) if m else None
+        counted = re.findall(r"Number of seed nodes: (\d+)", text)
+        turned_to_seeds = "Failed to connect to any, trying seeds" in text
         updates_checked = re.search(r"Checking for a new (monero|ombre) version", text) is not None
-        if seeds is not None and updates_checked:
+        if turned_to_seeds and updates_checked:
             break
         time.sleep(0.5)
     time.sleep(5)
@@ -313,9 +316,11 @@ try:
     conns = result(MAINNET_RPC, "get_connections").get("connections", [])
     stop(p)
     text = open(olog, errors="replace").read()
-    check("mainnet online: 0 seed nodes, no DNS seed lookup, no connection",
-          seeds == 0 and "Seed node:" not in text and info["outgoing_connections_count"] == 0 and not conns,
-          f"seed nodes {seeds}, outgoing {info['outgoing_connections_count']}, connections {len(conns)}")
+    check("mainnet online: the daemon turns to its seed nodes and has none; no DNS seed lookup, no connection",
+          turned_to_seeds and set(counted) <= {"0"} and "Seed node:" not in text and "seed peers" not in text
+          and info["outgoing_connections_count"] == 0 and not conns,
+          f"turned to seeds: {turned_to_seeds}, seed nodes logged: {text.count('Seed node:')}, "
+          f"outgoing {info['outgoing_connections_count']}, connections {len(conns)}")
     check("mainnet online: the update check runs and makes no DNS query",
           updates_checked and "Performing DNSSEC" not in text,
           f"update check {'ran' if updates_checked else 'did not run'}, "

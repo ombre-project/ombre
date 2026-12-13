@@ -1,5 +1,5 @@
 #define DEF_MONERO_VERSION_TAG "@VERSIONTAG@"
-// Ombre's version and release name. Ombre 2.0.0 is based on Monero v0.18.5.4.
+// Ombre's version and release name. Ombre 2.0.0 is based on Monero v0.18.5.4, with the fixes of v0.18.5.5.
 #define DEF_MONERO_VERSION "2.0.0"
 #define DEF_MONERO_RELEASE_NAME "Phoenix"
 #define DEF_MONERO_VERSION_FULL DEF_MONERO_VERSION "-" DEF_MONERO_VERSION_TAG

@@ -3,15 +3,17 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.12b check. Standard library only; needs Python 3.15 or newer.
+# Commit 3.12b check, version 2 (commit 3.14 brought Monero v0.18.5.5's fixes, one of them in wallet2.cpp: part 1
+# expects its two changes there as well). Standard library only; needs Python 3.15 or newer.
 # Block 1 pays each claim to legacy Ombre's own keys, so a legacy wallet (1.x) owns its claim in Ombre. Commit 3.12b
 # adds utils/ombre/legacy.py, which turns a legacy seed into the keys and the Ombre address of its claim, and a legacy
 # address into its Ombre address. It also makes Ombre's wallet refuse legacy Ombre's wallet files: upstream's code
 # rewrote their keys file, after which legacy Ombre's wallet could no longer open it, and then advised deleting the
 # other file.
 # The check:
-#   1. source: wallet2.cpp and the unit tests' CMakeLists.txt are 3.12a's with exactly 3.12b's changes, the new unit
-#      tests cover what they should, and legacy.py compiles;
+#   1. source: wallet2.cpp and the unit tests' CMakeLists.txt are 3.12a's with exactly 3.12b's changes (and, in
+#      wallet2.cpp, commit 3.14's two from Monero v0.18.5.5), the new unit tests cover what they should, and
+#      legacy.py compiles;
 #   2. legacy.py against what legacy Ombre's own wallet (1.5.0) made and said for throwaway wallets: 7 seeds (14 words
 #      for kurz and long addresses, in English, Japanese, Chinese, Russian and German, and 25 words), the other forms
 #      its wallet took (12 words with the kind, 24 and 26 words, words typed by their prefixes), and seeds it refused;
@@ -89,8 +91,30 @@ NOT_VERIFIED = '''
   // the wallets from advising to delete its cache, which belongs to the other wallet
   r = r && encrypted_secret_keys;
 '''[1:]
-WALLET2_EDITS = ((OLD_REWRITE, NEW_REFUSAL), (SPEND_KEY_OUT, NOT_VERIFIED + SPEND_KEY_OUT))
-CMAKE_EDITS = (("  legacy_database.cpp\n  levin.cpp\n", "  legacy_database.cpp\n  legacy_wallet.cpp\n  levin.cpp\n"),)
+# Commit 3.14's two changes to wallet2.cpp, from Monero v0.18.5.5 ("wallet2: accept omitted key images when already
+# synchronized"): a signed transaction set may leave out the key images that the wallet already has.
+OLD_KEY_IMAGES_NOTE = ("    // Manually check `signed_txs.key_images` so local state is not mutated before we "
+                       "validate.\n")
+NEW_KEY_IMAGES_NOTE = "    // Manually check key images so local state is not mutated before we validate.\n"
+OLD_KEY_IMAGE_OF = '''
+      boost::optional<std::function<const crypto::key_image(const size_t)>>{ [&kis](const size_t i) {
+'''[1:]
+NEW_KEY_IMAGE_OF = '''
+      boost::optional<std::function<const crypto::key_image(const size_t)>>{ [this, &kis](const size_t i) {
+        if (kis.empty())
+        {
+          // Stateless signers may omit key images already synchronized with this wallet.
+          CHECK_AND_ASSERT_THROW_MES(i < m_transfers.size(), "failed loading signed tx: ptx selected transfer "
+            "is outside the bounds of wallet transfers");
+          const auto &td = m_transfers.at(i);
+          CHECK_AND_ASSERT_THROW_MES(td.m_key_image_known && !td.m_key_image_partial,
+            "failed loading signed tx: selected transfer key image is unknown or partial");
+          return td.m_key_image;
+        }
+'''[1:]
+WALLET2_EDITS = ((OLD_REWRITE, NEW_REFUSAL), (SPEND_KEY_OUT, NOT_VERIFIED + SPEND_KEY_OUT),
+                 (OLD_KEY_IMAGES_NOTE, NEW_KEY_IMAGES_NOTE), (OLD_KEY_IMAGE_OF, NEW_KEY_IMAGE_OF))
+CMAKE_EDITS =(("  legacy_database.cpp\n  levin.cpp\n", "  legacy_database.cpp\n  legacy_wallet.cpp\n  levin.cpp\n"),)
 REFUSED = "was made by another wallet, such as legacy Ombre's, and has not been changed"
 DELETE_ADVICE = "You may want to remove the file"
 
@@ -300,7 +324,8 @@ try:
     for path, edits in ((WALLET2, WALLET2_EDITS), (UNIT_CMAKE, CMAKE_EDITS)):
         want, why = rebuild(path, edits)
         have = open(path).read()
-        check(f"source: {path} is 3.12a's with exactly 3.12b's changes", want == have,
+        also = " and commit 3.14's two" if path == WALLET2 else ""
+        check(f"source: {path} is 3.12a's with exactly 3.12b's changes{also}", want == have,
               why or ("" if want == have else first_difference(want, have)))
     test = open(UNIT_TEST, encoding="utf-8").read() if os.path.isfile(UNIT_TEST) else ""
     needs = {"the refusal's message": '".keys was made by another wallet, such as legacy Ombre\'s, and has "',

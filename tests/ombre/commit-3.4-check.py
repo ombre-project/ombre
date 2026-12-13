@@ -3,18 +3,19 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.4 check, version 2 (when it stops unit_tests for running too long, it keeps what unit_tests printed on
-# both of its streams, where version 1 kept only standard output). Standard library only; needs Python 3.15 or
-# newer, on Linux.
+# Commit 3.4 check, version 3 (it counts node_server's tests in the source, where version 2 expected three: commit
+# 3.14 brought five more with Monero v0.18.5.5's fixes; version 2: when it stops unit_tests for running too long,
+# it keeps what unit_tests printed on both of its streams, where version 1 kept only standard output). Standard
+# library only; needs Python 3.15 or newer, on Linux.
 # node_server.race_condition listened on 127.0.0.1:48080. Linux also gives port 48080 to outgoing connections (its
 # local port range is 32768-60999), and after an earlier test closes such a connection, 127.0.0.1:48080 stays taken
 # for 60 s. The test then could not listen, its connect failed, and unit_tests aborted ("terminate called without
 # an active exception"). Commit 3.4 makes the test listen and connect on 127.0.0.2, as bind_same_p2p_port in the
 # same file already does for the same reason: no connection starts from 127.0.0.2, so no earlier test can take
 # that address's ports.
-# The check reads the test, takes 127.0.0.1:48080 itself while the test runs, and runs node_server's three tests
-# ten times in one run, with the unit_tests program in build/tests and its own home and data folders in a
-# temporary folder.
+# The check reads the test, takes 127.0.0.1:48080 itself while the test runs, and runs node_server's tests ten
+# times in one run, with the unit_tests program in build/tests and its own home and data folders in a temporary
+# folder.
 # Run from the source folder:
 #   python3.15 tests/ombre/commit-3.4-check.py build/release/bin
 #   (or: uv run --python 3.15 tests/ombre/commit-3.4-check.py build/release/bin)
@@ -120,11 +121,14 @@ try:
         check("race_condition passes while 127.0.0.1:48080 is taken; before 3.4 unit_tests aborted then",
               rc == 0 and n == 1 and not failed,
               f"127.0.0.1:48080 {how}; exit {rc}, {n} passed" + (f", failed {failed}" if failed else ""))
+        suite = re.findall(r"^TEST\(node_server, (\w+)\)", open(NODE).read(), re.M)
         rc, n, failed, dt = run("node_server.*", repeat=REPEAT)
-        check(f"node_server's 3 tests pass {REPEAT} times in a row in one run: bind_same_p2p_port and race_condition "
-              "both listen on 127.0.0.2:48080, one after the other",
-              rc == 0 and n == 3 * REPEAT and not failed,
-              f"exit {rc}, {n} of {3 * REPEAT} passed in {dt:.1f} s" + (f", failed {failed}" if failed else ""))
+        check(f"node_server's {len(suite)} tests pass {REPEAT} times in a row in one run: bind_same_p2p_port and "
+              "race_condition both listen on 127.0.0.2:48080, one after the other",
+              rc == 0 and {"bind_same_p2p_port", "race_condition"} <= set(suite) and n == len(suite) * REPEAT
+              and not failed,
+              f"exit {rc}, {n} of {len(suite) * REPEAT} passed in {dt:.1f} s"
+              + (f", failed {failed}" if failed else ""))
 except Exception as e:
     check("test run completed", False, f"{type(e).__name__}: {e}")
 

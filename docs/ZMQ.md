@@ -22,8 +22,11 @@ Launch `ombred` with `--zmq-pub` (Pub/Sub event stream) and/or `--zmq-rpc-bind-i
 ombred --zmq-pub tcp://127.0.0.1:19746
 ```
 
-Keep ZMQ endpoints bound to `127.0.0.1` unless explicitly firewalled for trusted
-peers.
+**Exposing `ombred`'s ZMQ RPC or ZMQ Pub endpoint to untrusted clients is unsafe.**
+Bind both to a loopback address (`127.0.0.1`), or restrict network access to
+trusted clients. This also applies with `--restricted-zmq-rpc`, which only
+limits the RPC methods a connected client can call. `ombred` logs a warning for
+every ZMQ endpoint that is not bound to a loopback address.
 
 ## ZMQ Pub/Sub Topics
 
