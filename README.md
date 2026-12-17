@@ -1,4 +1,15 @@
-# Ombre
+# Ombre (Legacy 1.x Repository)
+
+> **Notice — Ombre 2.0.0 Has Moved to SourceForge**
+>
+> This GitHub repository contains the **legacy Ombre 1.x** source code and is kept for historical reference and legacy wallet/migration purposes only.
+>
+> Active development and the source code for **Ombre "Phoenix" 2.0.0** have moved to SourceForge:
+>
+> - **Source Code (Ombre 2.0.0):** [https://sourceforge.net/p/ombre/code/ci/main/tree/](https://sourceforge.net/p/ombre/code/ci/main/tree/)
+> - **Git Clone URL:** `git clone https://git.code.sf.net/p/ombre/code ombre`
+> - **Website & Migration Info:** [https://ombre.cash](https://ombre.cash)
+
 Copyright (c) 2019, The Ombre Cryptocurrency Project
 
 Copyright (c) 2018, Ryo Currency Project
@@ -11,8 +22,9 @@ Copyright (c) 2012-2013, The Cryptonote developers
 
 ## Development Resources
 
-- Web: [www.ombre.cash](http://www.ombre.cash)
-- GitHub: [https://github.com/ombre-project/ombre](https://github.com/ombre-project/ombre)
+- **Ombre 2.0.0 Source Code (SourceForge):** [https://sourceforge.net/p/ombre/code/ci/main/tree/](https://sourceforge.net/p/ombre/code/ci/main/tree/)
+- **Website:** [https://ombre.cash](https://ombre.cash)
+- **Legacy 1.x Repository (GitHub):** [https://github.com/ombre-project/ombre](https://github.com/ombre-project/ombre)
 
 ## Introduction
 
@@ -27,7 +39,7 @@ Some main differences compared to other cryptonote coins are:
 
 ## Development funding
 
-We do not have a premine. Instead we have a project development reward that causes coins to unlock 0.02% with every block that is found. 
+We do not have a premine. Instead we have a project development reward that causes coins to unlock 0.02% with every block that is found.
 
 The development fee will be used to pay for development, exchanges and marketing.
 
@@ -115,6 +127,9 @@ make debug
 ```
 _Note: release build is also built with `make release-static`, however that will need manually building static boost libraries because they do not come by default on Ubuntu_
 
+
+Thanks to [erfan526z](https://github.com/erfan526z) and [fallaha](https://github.com/fallaha)
+
 ---
 
 ## Roadmap 2019
@@ -196,7 +211,7 @@ library archives (`.a`).
 [^] On Debian/Ubuntu `libgtest-dev` only includes sources and headers. You must
 build the library binary manually. This can be done with the following command ```sudo apt-get install libgtest-dev && cd /usr/src/gtest && sudo cmake . && sudo make && sudo mv libg* /usr/lib/ ```
 
-Debian / Ubuntu one liner for all dependencies  
+Debian / Ubuntu one liner for all dependencies
 ``` sudo apt update && sudo apt install build-essential cmake pkg-config libboost-all-dev libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind8-dev liblzma-dev libreadline6-dev libldns-dev libexpat1-dev doxygen graphviz libpgm-dev```
 
 ### Cloning the repository
