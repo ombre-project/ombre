@@ -12,6 +12,14 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
 * [ ] Confirm zero leftover upstream Monero references (`monerod`, `18080`,
       `18081`, `MONERO_*`, Monero seeds/checkpoints) in user-facing docs and
       configs (`utils/conf/ombred.conf`, `utils/systemd/ombred.service`).
+* [ ] Mainnet launch values in `src/cryptonote_config.h`: `LAUNCH_TIMESTAMP`,
+      `LAUNCH_MIN_DIFFICULTY` and `BLOCK1_CLAIMS_TX_HASH`, the last computed
+      with a launch secret (`utils/ombre/block1.py secret`, then `hash
+      --secret`). The secret stays offline and private; block 1 is mined
+      before the launch without `--submit`, and its file is as private as the
+      secret until it is sent at `LAUNCH_TIMESTAMP` with `block1.py submit`.
+      The secret is published once the nodes have block 1. The steps are at
+      the top of `utils/ombre/block1.py`.
 
 ## 2. Full Test Suite Gate (All Suites Passing)
 

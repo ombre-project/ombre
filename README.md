@@ -151,10 +151,11 @@ Year    Total Supply (% of 1B Cap)                              Reward/blk
     ```
   * **Spendable from Block 61:** Claim outputs unlock after the standard 60-block coinbase lock window and can be spent starting at Block 61.
   * **Public manifest and amounts:** The published claims manifest lists every claiming address alongside its amount, and Block 1 outputs display claim amounts publicly on-chain.
-  * **Independent manifest verification:** Anyone can rebuild Block 1's claims transaction from the published manifest and compare the resulting hash against `BLOCK1_CLAIMS_TX_HASH` in `src/cryptonote_config.h`:
+  * **Independent manifest verification:** Anyone can rebuild Block 1's claims transaction from the published manifest and compare the resulting hash against `BLOCK1_CLAIMS_TX_HASH` in `src/cryptonote_config.h`. On mainnet the transaction also takes a 32-byte launch secret, so that nobody can build Block 1, and mine on it ahead of the launch, from the public manifest. The secret is published with Block 1 at launch; from then on:
     ```bash
-    python3.15 utils/ombre/block1.py hash --network <mainnet|testnet|stagenet> --manifest <manifest.txt>
+    python3.15 utils/ombre/block1.py hash --network <mainnet|testnet|stagenet> --manifest <manifest.txt> --secret <launch-secret.txt>
     ```
+    Before the launch, check your address and amount in the manifest. Testnet's synthetic test claims have no secret: leave out `--secret`.
   * **Offline seed and private-key safety:** Always run `legacy.py seed` **offline** and keep its output private—for legacy 14-word seeds (which have no native mnemonic counterpart in `ombre-wallet-cli`), `legacy.py seed` prints your raw private spend and view keys for `--generate-from-keys`. Never type or paste a wallet seed into any website.
 
 ---

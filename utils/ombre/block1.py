@@ -8,8 +8,29 @@
 # Block 1 pays the frozen claims manifest in its miner transaction. On a network whose BLOCK1_CLAIMS_TX_HASH
 # (src/cryptonote_config.h) is set, consensus accepts block 1 only if its miner transaction has exactly that hash
 # and the block holds no other transaction (prevalidate_miner_transaction in src/cryptonote_core/blockchain.cpp);
-# its outputs are then its whole reward. Anyone can rebuild the transaction from the published manifest with this
-# script and compare the hash.
+# its outputs are then its whole reward. Anyone can rebuild the transaction from the published manifest, and the
+# launch secret if the network has one, with this script and compare the hash.
+#
+# Launch secret. The manifest is published before the launch, and block 1's header adds little to guess (a 32-bit
+# nonce and a timestamp). A transaction that followed from the manifest alone would let anyone build block 1 and
+# from it mine blocks 2 and later in private before the launch, dated after LAUNCH_TIMESTAMP: stored-up work that,
+# published after the launch, outweighs the chain mined from the launch on and replaces it. So the transaction key
+# can also take a 32-byte launch secret, which only the launcher holds until block 1 is out: BLOCK1_CLAIMS_TX_HASH
+# commits to it, nobody can build block 1 without it, and nobody can mine on block 1 before it is published. The
+# secret is published with block 1; from then on anyone can rebuild the transaction and compare. Mainnet's claims
+# take one. Testnet's synthetic claims take none, so their hash follows from the manifest alone.
+# The launch, in order:
+#   1. `secret --out FILE` on an offline machine; the file stays private until step 4.
+#   2. `hash --network mainnet --manifest M --secret FILE`: its BLOCK1_CLAIMS_TX_HASH goes into cryptonote_config.h,
+#      published with the manifest.
+#   3. Before the launch, on a daemon of that build started with --offline, holding only the genesis block:
+#      `mine --network mainnet --manifest M --secret FILE --daemon HOST:PORT --out block1.hex`, without --submit.
+#      Until the launch, block1.hex is as private as FILE: its block hash is all that mining on block 1 needs, so
+#      `mine --out` writes it readable by its owner only.
+#   4. At LAUNCH_TIMESTAMP, on a connected node: `submit --network mainnet --block block1.hex --daemon HOST:PORT`;
+#      once the nodes show block 1 (height 2), publish FILE, so that anyone can run step 2's command and compare.
+# `submit` and `mine --submit` refuse before the network's LAUNCH_TIMESTAMP, because whoever has block 1 can mine
+# blocks 2 and later.
 #
 # Manifest: text, one claim per line, "<address> <amount>" and a line feed, where <address> is a standard (main)
 # address of the network and <amount> is in atomic units (1 OMB = 10^9). Outputs follow the manifest order.
@@ -21,7 +42,8 @@
 #
 # The transaction (a version-2 coinbase, as height 1 requires):
 #   H_s(x)   = Keccak-256(x) read as a little-endian number, reduced mod l
-#   r        = H_s("OmbreBlock1TxKey|" || SHA-256(manifest bytes));  R = r*G
+#   r        = H_s("OmbreBlock1TxKey|" || SHA-256(manifest bytes) || secret);  R = r*G
+#              where secret is the 32-byte launch secret, or nothing on a network without one
 #   for claim i (counting from 0), paying address keys A (view) and B (spend):
 #     D_i     = 8*r*A, encoded in 32 bytes                       (generate_key_derivation)
 #     key_i   = H_s(D_i || varint(i))*G + B                      (derive_public_key)
@@ -35,18 +57,23 @@
 # Block 1 = header (versions, timestamp, genesis hash, nonce) || blob || varint(0): no other transaction.
 #
 # Usage, from the source folder:
-#   python3.15 utils/ombre/block1.py hash --network testnet --manifest FILE
-#   python3.15 utils/ombre/block1.py mine --network testnet --manifest FILE --daemon 127.0.0.1:29744
+#   python3.15 utils/ombre/block1.py secret --out FILE
+#   python3.15 utils/ombre/block1.py hash --network testnet --manifest FILE [--secret FILE]
+#   python3.15 utils/ombre/block1.py mine --network testnet --manifest FILE [--secret FILE] --daemon 127.0.0.1:29744
 #                                         [--timestamp UNIX_TIME] [--out FILE] [--submit]
+#   python3.15 utils/ombre/block1.py submit --network testnet --block FILE --daemon 127.0.0.1:29744
 #   python3.15 utils/ombre/block1.py synthetic-testnet [--out FILE]
 #   (or the same with: uv run --python 3.15 utils/ombre/block1.py ...)
+# "secret" writes a new launch secret: 64 hex digits and a line feed, readable by its owner only; it never
+# overwrites a file. --secret reads one. "submit" sends a block 1 that "mine --out" wrote, once its transaction is
+# the network's claims transaction and the launch time has come.
 # "synthetic-testnet" writes the test manifest whose transaction hash is testnet's BLOCK1_CLAIMS_TX_HASH:
 # 9,004 claims, 150,000,000 OMB: one claim to each of 4 test wallets whose private keys are public
 # (synthetic_testnet_keys below), and 9,000 filler claims to addresses nobody can spend (synthetic_testnet_manifest).
 import sys
 if sys.version_info < (3, 15):
     sys.exit(f"This script needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
-import argparse, hashlib, json, os, re, struct, threading, time, urllib.request
+import argparse, hashlib, json, os, re, secrets, struct, threading, time, urllib.request
 
 CONFIG_H = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "cryptonote_config.h")
 NETWORKS = ("mainnet", "testnet", "stagenet")
@@ -57,6 +84,7 @@ CLAIMS_HEIGHT = 1
 UNLOCK_WINDOW = 60                                        # CRYPTONOTE_MINED_MONEY_UNLOCK_WINDOW
 MAX_BLOCK_BYTES = 520_000                                 # fits submit_block under the RPC's 1 MiB limit
 TX_KEY_DOMAIN = b"OmbreBlock1TxKey|"
+SECRET_BYTES = 32                                         # the launch secret
 
 # ---------------------------------------------------------------- Keccak-256 (CryptoNote's cn_fast_hash)
 # The original Keccak padding (0x01); hashlib's sha3_256 pads differently (0x06).
@@ -301,10 +329,20 @@ def parse_manifest(manifest: bytes, cfg: dict) -> list[tuple[bytes, bytes, int]]
         claims.append((spend, view, amount))
     return claims
 
-def claims_transaction(manifest: bytes, network: str) -> dict:
-    """The block-1 miner transaction for a manifest: blob, prefix, hash, total and more."""
+def read_secret(path: str) -> bytes:
+    """The launch secret in a file that `secret` wrote: 64 hex digits, then any white space."""
+    text = open(path).read().strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", text):
+        raise ValueError(f"{path} holds no launch secret: it must hold 64 hex digits (32 bytes), as `secret` writes")
+    return bytes.fromhex(text)
+
+def claims_transaction(manifest: bytes, network: str, secret: bytes = b"") -> dict:
+    """The block-1 miner transaction for a manifest and a launch secret (32 bytes, or none): blob, prefix, hash,
+    total and more."""
+    if len(secret) not in (0, SECRET_BYTES):
+        raise ValueError(f"a launch secret is {SECRET_BYTES} bytes, not {len(secret)}")
     claims = parse_manifest(manifest, network_config(network))
-    r = hash_to_scalar(TX_KEY_DOMAIN + hashlib.sha256(manifest).digest())
+    r = hash_to_scalar(TX_KEY_DOMAIN + hashlib.sha256(manifest).digest() + secret)
     tx_pub = public_key(r)
     derivations = {}                                     # 8*r*A, once per view key
     outs = bytearray()
@@ -323,7 +361,7 @@ def claims_transaction(manifest: bytes, network: str) -> dict:
     assert size == 43 + len(blob) + 1
     return {"blob": blob, "prefix": prefix, "hash": tx_hash_of(prefix), "total": sum(a for _, _, a in claims),
             "claims": len(claims), "tx_pub": tx_pub, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
-            "block_size": size, "network": network}
+            "block_size": size, "network": network, "secret": bool(secret)}
 
 def tx_hash_of(prefix: bytes) -> bytes:
     """Hash of a version-2 transaction without RingCT data (RCTTypeNull), from its prefix."""
@@ -335,6 +373,30 @@ def block_header(major: int, minor: int, timestamp: int, prev_id: bytes, nonce: 
 
 def block_blob(header: bytes, tx_blob: bytes) -> bytes:
     return header + tx_blob + varint(0)                  # no other transaction
+
+def block1_tx_hash(blob: bytes) -> bytes:
+    """Hash of the miner transaction of a block 1 that block_blob made: header, prefix, 0x00, varint(0)."""
+    i = 0
+    try:
+        for _ in range(3):                               # major and minor version, timestamp
+            _, i = read_varint(blob, i)
+    except IndexError:
+        raise ValueError("not a block 1 that `mine` wrote (it ends inside the block header)") from None
+    i += 32 + 4                                          # previous block's hash, nonce
+    if len(blob) < i + 2 or blob[-2:] != b"\x00\x00":
+        raise ValueError("not a block 1 that `mine` wrote (no RingCT data, no other transaction)")
+    return tx_hash_of(blob[i:-2])
+
+def launch_refusal(network: str, now: int) -> str:
+    """Why block 1 may not go out yet, before the network's LAUNCH_TIMESTAMP; "" from then on."""
+    launch = network_config(network)["launch"]
+    wait = launch - now
+    if wait <= 0:
+        return ""
+    when = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(launch))
+    return (f"not submitting: {network} launches at {when}, in {wait // 86400:,} d {wait % 86400 // 3600} h"
+            f" {wait % 3600 // 60} min {wait % 60} s. Whoever has block 1 can mine blocks 2 and later, so it goes out"
+            " at the launch")
 
 def hashing_blob(header: bytes, tx_hash: bytes) -> bytes:
     return header + tx_hash + varint(1)                  # Merkle root of one transaction is its hash
@@ -448,6 +510,13 @@ def synthetic_testnet_manifest() -> bytes:
 def omb(atomic: int) -> str:
     return f"{atomic // COIN:,}.{atomic % COIN:09d} OMB"
 
+def submit(daemon: str, blob: bytes) -> None:
+    try:
+        r = rpc(daemon, "submit_block", [blob.hex()])
+    except (OSError, RuntimeError) as e:
+        sys.exit(f"submit_block refused the block: {e}")
+    print(f"submit_block          : {r.get('status')}")
+
 def main():
     ap = argparse.ArgumentParser(description="Build Ombre's block 1, the claims block.")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -455,11 +524,18 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("--network", choices=NETWORKS, required=True)
         p.add_argument("--manifest", required=True)
+        p.add_argument("--secret", help="file with the network's launch secret, if it has one")
         if name == "mine":
             p.add_argument("--daemon", required=True, help="HOST:PORT of the daemon's RPC")
             p.add_argument("--timestamp", type=int, default=None, help="block timestamp (default: now)")
             p.add_argument("--out", default="block1.hex", help="file for the block blob in hex")
             p.add_argument("--submit", action="store_true", help="send the block to the daemon (submit_block)")
+    p = sub.add_parser("secret")
+    p.add_argument("--out", required=True, help="file for the new launch secret; it must not exist")
+    p = sub.add_parser("submit")
+    p.add_argument("--network", choices=NETWORKS, required=True)
+    p.add_argument("--block", required=True, help="file with block 1 in hex, as `mine --out` writes it")
+    p.add_argument("--daemon", required=True, help="HOST:PORT of the daemon's RPC")
     p = sub.add_parser("synthetic-testnet")
     p.add_argument("--out", default="testnet-claims.txt")
     args = ap.parse_args()
@@ -470,21 +546,53 @@ def main():
             f.write(data)
         print(f"wrote {args.out}: {data.count(b'\n'):,} claims, SHA-256 {hashlib.sha256(data).hexdigest()}")
         return
+    if args.command == "secret":
+        try:
+            fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            sys.exit(f"not writing: {args.out} exists, and a launch secret is never overwritten")
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_bytes(SECRET_BYTES).hex() + "\n")
+        print(f"wrote {args.out}: a new launch secret, readable by you only. Keep it offline and private until block 1"
+              " is out, then publish it")
+        return
+    if args.command == "submit" or getattr(args, "submit", False):
+        if why := launch_refusal(args.network, int(time.time())):
+            sys.exit(why)
+    configured = network_config(args.network)["claims_tx_hash"]
+    if args.command == "submit":
+        try:
+            blob = bytes.fromhex(open(args.block).read().strip())
+            tx_hash = block1_tx_hash(blob).hex()
+        except (OSError, ValueError) as e:
+            sys.exit(f"not submitting: {args.block}: {e}")
+        if tx_hash != configured:
+            sys.exit(f"not submitting: the block's miner transaction, {tx_hash}, is not {args.network}'s"
+                     f" BLOCK1_CLAIMS_TX_HASH in cryptonote_config.h ({configured or 'empty'})")
+        print(f"block 1 transaction   : {tx_hash}  (matches)")
+        submit(args.daemon, blob)
+        return
     manifest = open(args.manifest, "rb").read()
     try:
-        tx = claims_transaction(manifest, args.network)
+        secret = read_secret(args.secret) if args.secret else b""
+    except (OSError, ValueError) as e:
+        sys.exit(f"secret refused: {e}")
+    try:
+        tx = claims_transaction(manifest, args.network, secret)
     except ValueError as e:
         sys.exit(f"manifest refused: {e}")
     print(f"manifest SHA-256      : {tx['manifest_sha256']}")
+    if secret:
+        print(f"launch secret         : from {args.secret} (not shown)")
     print(f"claims                : {tx['claims']:,}")
     print(f"total P               : {omb(tx['total'])}")
     print(f"transaction           : {len(tx['blob']):,} bytes; block 1 at most {tx['block_size']:,} bytes"
           f" (limit {MAX_BLOCK_BYTES:,})")
     print(f"tx public key R       : {tx['tx_pub'].hex()}")
     print(f"BLOCK1_CLAIMS_TX_HASH : {tx['hash'].hex()}")
-    configured = network_config(args.network)["claims_tx_hash"]
-    print(f"in cryptonote_config.h: {configured or '(empty: no claims block on this network)'}"
-          f"{'  (matches)' if configured == tx['hash'].hex() else ''}")
+    match = ("" if not configured else "  (matches)" if configured == tx["hash"].hex()
+             else "  (differs)" if secret else "  (differs; computed without a launch secret)")
+    print(f"in cryptonote_config.h: {configured or '(empty: no claims block on this network)'}{match}")
     if args.command == "mine":
         if configured != tx["hash"].hex():
             sys.exit("not mining: this network's BLOCK1_CLAIMS_TX_HASH in cryptonote_config.h is not this transaction's"
@@ -494,15 +602,13 @@ def main():
             blob, bid = mine(args.daemon, tx, manifest.split(b" ", 1)[0].decode(), timestamp)
         except (OSError, RuntimeError) as e:
             sys.exit(f"mining failed: {e}")
-        with open(args.out, "w") as f:
+        fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)                             # a file that was there keeps its old mode otherwise
+        with os.fdopen(fd, "w") as f:
             f.write(blob.hex())
         print(f"block 1               : {bid.hex()} ({len(blob):,} bytes, written to {args.out})")
         if args.submit:
-            try:
-                r = rpc(args.daemon, "submit_block", [blob.hex()])
-            except (OSError, RuntimeError) as e:
-                sys.exit(f"submit_block refused the block: {e}")
-            print(f"submit_block          : {r.get('status')}")
+            submit(args.daemon, blob)
 
 if __name__ == "__main__":
     main()
