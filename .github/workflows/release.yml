@@ -6,13 +6,19 @@ on:
       target:
         description: "Platform to build"
         type: choice
-        default: all
+        default: linux-and-windows
         options:
+          - linux-and-windows
           - all
           - linux-x86_64
           - linux-arm64
-          - macos-arm64
           - windows-x86_64
+          - macos-arm64
+      version:
+        description: "Version suffix (e.g. v2.0.0-rc1). Leave blank to use commit hash"
+        type: string
+        default: ""
+        required: false
       run_unit_tests:
         description: "Also build and run unit_tests (slower)"
         type: boolean
@@ -29,6 +35,7 @@ jobs:
     name: Select build targets
     runs-on: ubuntu-24.04
     outputs:
+      version: ${{ steps.pick.outputs.version }}
       linux: ${{ steps.pick.outputs.linux }}
       has_linux: ${{ steps.pick.outputs.has_linux }}
       has_windows: ${{ steps.pick.outputs.has_windows }}
@@ -38,22 +45,33 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           TARGET: ${{ inputs.target }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
+          import json, os, re
 
-          target = os.environ.get("TARGET") if os.environ.get("EVENT_NAME") == "workflow_dispatch" else "all"
-          target = target or "all"
+          if os.environ.get("EVENT_NAME") == "workflow_dispatch":
+              target = os.environ.get("TARGET") or "linux-and-windows"
+              version = (os.environ.get("INPUT_VERSION") or "").strip() or os.environ["SHA"][:9]
+          else:
+              target = "all"
+              version = os.environ["REF_NAME"]
+
+          if not re.fullmatch(r"[A-Za-z0-9._-]+", version):
+              raise SystemExit(f"Invalid version suffix {version!r}: use only letters, digits, ., _, -")
 
           linux_all = [
               {"target": "linux-x86_64", "os": "ubuntu-24.04", "arch": "x86-64", "build_tag": "linux-x64", "jobs": 4},
               {"target": "linux-arm64", "os": "ubuntu-24.04-arm", "arch": "armv8-a", "build_tag": "linux-armv8", "jobs": 4},
           ]
-          linux = [x for x in linux_all if target in ("all", x["target"])]
+          linux = [x for x in linux_all if target in ("all", "linux-and-windows", x["target"])]
 
+          print(f"version={version}")
           print(f"linux={json.dumps(linux)}")
           print(f"has_linux={'true' if linux else 'false'}")
-          print(f"has_windows={'true' if target in ('all', 'windows-x86_64') else 'false'}")
+          print(f"has_windows={'true' if target in ('all', 'linux-and-windows', 'windows-x86_64') else 'false'}")
           print(f"has_macos={'true' if target in ('all', 'macos-arm64') else 'false'}")
           PY
 
@@ -244,6 +262,8 @@ jobs:
             '
 
       - name: Verify 100% static linking, path hygiene & live RPC smoke test on glibc host
+        env:
+          VER: ${{ needs.plan.outputs.version }}
         run: |
           BIN="build/release/bin"
           CORE_BINS=(ombred ombre-wallet-cli ombre-wallet-rpc)
@@ -291,8 +311,7 @@ jobs:
             build/release/tests/unit_tests/unit_tests --gtest_filter="-*hdd*"
           fi
 
-          TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
-          PKG="ombre-${TAG}-${{ matrix.target }}"
+          PKG="ombre-${{ matrix.target }}-${VER}"
           mkdir -p "dist/${PKG}"
           for b in "${CORE_BINS[@]}" "${OPT_BINS[@]}"; do
             if [ -f "${BIN}/${b}" ]; then
@@ -368,6 +387,8 @@ jobs:
           make -C contrib/depends HOST=x86_64-w64-mingw32 GITIAN=1 -j4
 
       - name: Cross-compile & package Windows x86_64 binaries
+        env:
+          VER: ${{ needs.plan.outputs.version }}
         run: |
           mkdir -p build/win64
           cat > build/win64/toolchain-wrapper.cmake <<EOF
@@ -401,8 +422,7 @@ jobs:
             fi
           done
 
-          TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
-          PKG="ombre-${TAG}-windows-x86_64"
+          PKG="ombre-windows-x86_64-${VER}"
           mkdir -p "dist/${PKG}"
           for b in "${CORE_BINS[@]}" "${OPT_BINS[@]}"; do
             if [ -f "${BIN}/${b}" ]; then
@@ -430,6 +450,7 @@ jobs:
             dist/ombre-*.zip
             dist/ombre-*.sha256
 
+
   build-macos:
     name: macos-arm64
     needs: plan
@@ -445,11 +466,74 @@ jobs:
 
       - name: Install dependencies (macOS)
         run: |
-          brew install cmake ninja pkg-config boost openssl@3 zeromq libsodium unbound hidapi libusb protobuf expat
+          brew install cmake ninja pkg-config boost openssl@3 zeromq libsodium readline expat
 
-      - name: Build & package (macOS)
+      - name: Cache static libunbound (macOS)
+        uses: actions/cache@v4
+        with:
+          path: build/macos-deps
+          key: macos-deps-v1-arm64-${{ hashFiles('contrib/depends/packages/unbound.mk') }}
+
+      - name: Build static libunbound & Ombre (macOS)
+        env:
+          VER: ${{ needs.plan.outputs.version }}
         run: |
+          DEPS="${GITHUB_WORKSPACE}/build/macos-deps"
+          mkdir -p "${DEPS}"
           PREFIX_FLAGS="-ffile-prefix-map=${GITHUB_WORKSPACE}=ombre -fdebug-prefix-map=${GITHUB_WORKSPACE}=ombre"
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          EXPAT_PREFIX="$(brew --prefix expat)"
+
+          if [ ! -f "${DEPS}/usr/lib/libunbound.a" ]; then
+            python3 - "${DEPS}" "${OPENSSL_PREFIX}" "${EXPAT_PREFIX}" "${PREFIX_FLAGS}" <<'PY'
+          import hashlib, os, re, subprocess, sys, tempfile, urllib.request
+
+          deps, openssl, expat, pflags = sys.argv[1:5]
+          fallback = "https://downloads.getmonero.org/depends-sources"
+
+          raw = open("contrib/depends/packages/unbound.mk").read()
+          pkg = re.search(r"^package\s*=\s*(\S+)", raw, re.M).group(1)
+          vals = {"package": pkg}
+          for line in raw.splitlines():
+              m = re.match(r"^\$\(package\)_(\w+)\s*[:?+]?=\s*(.+)$", line.strip())
+              if m:
+                  vals[m.group(1)] = m.group(2).strip()
+          for _ in range(5):
+              for k, v in list(vals.items()):
+                  v = v.replace("$(package)", pkg)
+                  v = re.sub(r"\$\(\$\(package\)_(\w+)\)", lambda x: vals.get(x.group(1), ""), v)
+                  v = re.sub(r"\$\(" + re.escape(pkg) + r"_(\w+)\)", lambda x: vals.get(x.group(1), ""), v)
+                  vals[k] = v
+
+          fname, expected = vals["file_name"], vals["sha256_hash"].lower()
+          with tempfile.TemporaryDirectory() as tmp:
+              dest = os.path.join(tmp, fname)
+              for url in (vals["download_path"].rstrip("/") + "/" + fname, f"{fallback}/{fname}"):
+                  try:
+                      print(f"Downloading {url}", flush=True)
+                      urllib.request.urlretrieve(url, dest)
+                      if hashlib.sha256(open(dest, "rb").read()).hexdigest().lower() == expected:
+                          break
+                  except Exception as e:
+                      print(f"Download failed from {url}: {e}", flush=True)
+              else:
+                  sys.exit(f"Failed to download verified {fname}")
+              subprocess.check_call(["tar", "-xf", dest, "-C", tmp])
+              src = os.path.join(tmp, [d for d in os.listdir(tmp) if os.path.isdir(os.path.join(tmp, d))][0])
+              flags = f"-O2 -arch arm64 {pflags} -ffile-prefix-map={src}=unbound -fdebug-prefix-map={src}=unbound"
+              env = dict(os.environ, CFLAGS=flags, CXXFLAGS=flags)
+              subprocess.check_call([
+                  "./configure", "--prefix=/usr",
+                  "--disable-shared", "--enable-static",
+                  f"--with-ssl={openssl}", f"--with-libexpat={expat}",
+                  "--disable-flto", "--without-libevent", "--without-libnghttp2",
+                  "--without-pyunbound", "--without-pythonmodule", "--disable-gost"
+              ], cwd=src, env=env)
+              subprocess.check_call(["make", "-j3", "lib"], cwd=src, env=env)
+              subprocess.check_call(["make", f"DESTDIR={deps}", "install-lib"], cwd=src, env=env)
+          PY
+          fi
+
           cmake -G Ninja -S . -B build/release \
             -DCMAKE_BUILD_TYPE=Release \
             -DSTATIC=ON \
@@ -457,7 +541,9 @@ jobs:
             -DARCH="armv8-a" \
             -DBUILD_TAG="mac-armv8" \
             -DUSE_DEVICE_TREZOR=OFF \
-            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DOPENSSL_ROOT_DIR="${OPENSSL_PREFIX}" \
+            -DUNBOUND_INCLUDE_DIR="${DEPS}/usr/include" \
+            -DUNBOUND_LIBRARIES="${DEPS}/usr/lib/libunbound.a" \
             -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
             -DCMAKE_CXX_FLAGS="${PREFIX_FLAGS}"
           cmake --build build/release --parallel 3 \
@@ -471,12 +557,12 @@ jobs:
             DEPS_OUT="$(otool -L "${BIN}/${b}")"
             echo "${DEPS_OUT}"
             if grep -q '/opt/homebrew' <<< "${DEPS_OUT}"; then
-              echo "WARNING: ${b} links dynamically to Homebrew; consider contrib/depends for portable macOS builds"
+              echo "WARNING: ${b} links dynamically to Homebrew"
             fi
           done
 
-          TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
-          PKG="ombre-${TAG}-macos-arm64"
+          VER="${VER:-${GITHUB_REF_NAME:-${GITHUB_SHA::9}}}"
+          PKG="ombre-macos-arm64-${VER}"
           mkdir -p "dist/${PKG}"
           for b in "${CORE_BINS[@]}" "${OPT_BINS[@]}"; do
             if [ -f "${BIN}/${b}" ]; then
@@ -488,6 +574,7 @@ jobs:
           [ -f utils/ombre/legacy.py ] && cp utils/ombre/legacy.py "dist/${PKG}/"
           tar -C dist -cJf "dist/${PKG}.tar.xz" "${PKG}"
           (cd dist && shasum -a 256 "${PKG}.tar.xz" > "${PKG}.tar.xz.sha256")
+          cat "dist/${PKG}.tar.xz.sha256"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
@@ -496,44 +583,3 @@ jobs:
           path: |
             dist/ombre-*.tar.xz
             dist/ombre-*.sha256
-
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-windows, build-macos]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Combine checksums
-        run: |
-          cd artifacts
-          cat *.sha256 | sort -k2 > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            artifacts/ombre-*.tar.xz
-            artifacts/ombre-*.zip
-            artifacts/SHA256SUMS
-
-      - name: Create draft release
-        uses: softprops/action-gh-release@v2
-        with:
-          draft: true
-          generate_release_notes: true
-          files: |
-            artifacts/ombre-*.tar.xz
-            artifacts/ombre-*.zip
-            artifacts/SHA256SUMS
-
-
