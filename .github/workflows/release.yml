@@ -25,23 +25,54 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Select build targets
+    runs-on: ubuntu-24.04
+    outputs:
+      linux: ${{ steps.pick.outputs.linux }}
+      has_linux: ${{ steps.pick.outputs.has_linux }}
+      desktop: ${{ steps.pick.outputs.desktop }}
+      has_desktop: ${{ steps.pick.outputs.has_desktop }}
+    steps:
+      - id: pick
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+
+          target = os.environ.get("TARGET") if os.environ.get("EVENT_NAME") == "workflow_dispatch" else "all"
+          target = target or "all"
+
+          linux_all = [
+              {"target": "linux-x86_64", "os": "ubuntu-24.04", "arch": "x86-64", "jobs": 4},
+              {"target": "linux-arm64", "os": "ubuntu-24.04-arm", "arch": "armv8-a", "jobs": 4},
+          ]
+          desktop_all = [
+              {"target": "macos-arm64", "os": "macos-15", "arch": "armv8-a", "jobs": 3},
+              {"target": "windows-x86_64", "os": "windows-2025", "arch": "x86-64", "jobs": 4},
+          ]
+
+          linux = [x for x in linux_all if target in ("all", x["target"])]
+          desktop = [x for x in desktop_all if target in ("all", x["target"])]
+
+          print(f"linux={json.dumps(linux)}")
+          print(f"has_linux={'true' if linux else 'false'}")
+          print(f"desktop={json.dumps(desktop)}")
+          print(f"has_desktop={'true' if desktop else 'false'}")
+          PY
+
   build-linux:
     name: ${{ matrix.target }} (static musl)
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+    needs: plan
+    if: ${{ needs.plan.outputs.has_linux == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x86_64
-            os: ubuntu-24.04
-            arch: x86-64
-            jobs: 4
-          - target: linux-arm64
-            os: ubuntu-24.04-arm
-            arch: armv8-a
-            jobs: 4
+        include: ${{ fromJson(needs.plan.outputs.linux) }}
 
     steps:
       - name: Checkout Ombre
@@ -69,7 +100,7 @@ jobs:
         env:
           JOBS: ${{ matrix.jobs }}
           ARCH: ${{ matrix.arch }}
-          RUN_TESTS: ${{ inputs.run_unit_tests == true }}
+          RUN_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_unit_tests }}
         run: |
           HOST_UID="$(id -u)"
           HOST_GID="$(id -g)"
@@ -77,7 +108,7 @@ jobs:
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
             -e JOBS -e ARCH -e RUN_TESTS -e HOST_UID -e HOST_GID \
-            alpine:3.21 sh -euo pipefail -c '
+            alpine:3.21 sh -eu -c '
               apk add --no-cache \
                 build-base cmake ninja pkgconf git perl python3 curl patch \
                 autoconf automake libtool linux-headers bash tar xz gzip bzip2 gperf file binutils
@@ -86,7 +117,6 @@ jobs:
               HOST="$(./contrib/depends/config.guess)"
               echo "Building contrib/depends for HOST=${HOST}"
 
-              # Build static dependencies (Boost, OpenSSL, ZMQ, libsodium, Unbound, etc.)
               make -C contrib/depends HOST="${HOST}" -j"${JOBS}" NO_QT=1
 
               PREFIX_FLAGS="-ffile-prefix-map=/work=ombre -fdebug-prefix-map=/work=ombre"
@@ -121,7 +151,6 @@ jobs:
           CORE_BINS=(ombred ombre-wallet-cli ombre-wallet-rpc)
           OPT_BINS=(ombre-blockchain-export ombre-blockchain-import ombre-blockchain-prune)
 
-          # 1. Confirm 100% static ELF (no PT_INTERP / no glibc dependency)
           for b in "${CORE_BINS[@]}"; do
             file "${BIN}/${b}"
             if readelf -l "${BIN}/${b}" | grep -q 'INTERP'; then
@@ -131,7 +160,6 @@ jobs:
             fi
           done
 
-          # 2. Version + live regtest RPC check directly on Ubuntu (proves cross-distro execution)
           "${BIN}/ombred" --version
           "${BIN}/ombre-wallet-cli" --version
           "${BIN}/ombre-wallet-rpc" --version
@@ -154,12 +182,10 @@ jobs:
           trap - EXIT
           rm -rf "${TMPD}"
 
-          # 3. Optional unit tests
-          if [ "${{ inputs.run_unit_tests == true }}" = "true" ]; then
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.run_unit_tests }}" = "true" ]; then
             build/release/tests/unit_tests/unit_tests --gtest_filter="-*hdd*"
           fi
 
-          # 4. Strip, verify zero leaked host/container paths, and archive
           TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
           PKG="ombre-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/${PKG}"
@@ -191,21 +217,14 @@ jobs:
 
   build-desktop:
     name: ${{ matrix.target }}
-    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == matrix.target
+    needs: plan
+    if: ${{ needs.plan.outputs.has_desktop == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: macos-arm64
-            os: macos-15
-            arch: armv8-a
-            jobs: 3
-          - target: windows-x86_64
-            os: windows-2025
-            arch: x86-64
-            jobs: 4
+        include: ${{ fromJson(needs.plan.outputs.desktop) }}
 
     steps:
       - name: Checkout Ombre
