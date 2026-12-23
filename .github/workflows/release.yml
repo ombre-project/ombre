@@ -89,7 +89,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/musl-deps
-          key: musl-deps-v2-${{ matrix.target }}-alpine321-${{ hashFiles('contrib/depends/packages/zeromq.mk', 'contrib/depends/packages/unbound.mk') }}
+          key: musl-deps-v3-${{ matrix.target }}-alpine321-${{ hashFiles('contrib/depends/packages/zeromq.mk', 'contrib/depends/packages/unbound.mk') }}
 
       - name: Build 100% static musl binaries in Alpine container
         env:
@@ -98,12 +98,11 @@ jobs:
           BUILD_TAG: ${{ matrix.build_tag }}
           RUN_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_unit_tests }}
         run: |
-          HOST_UID="$(id -u)"
-          HOST_GID="$(id -g)"
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
-            -e JOBS -e ARCH -e BUILD_TAG -e RUN_TESTS -e HOST_UID -e HOST_GID \
+            -e JOBS -e ARCH -e BUILD_TAG -e RUN_TESTS \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             alpine:3.21 sh -eu -c '
               apk add --no-cache \
                 bash build-base cmake ninja pkgconf git perl python3 curl tar xz gzip bzip2 \
@@ -124,7 +123,7 @@ jobs:
                 PREFIX_FLAGS="-ffile-prefix-map=/work=ombre -fdebug-prefix-map=/work=ombre"
 
                 # Build static libzmq.a and libunbound.a using exact pinned versions/hashes from contrib/depends
-                if [ ! -f "${DEPS}/lib/libzmq.a" ] || [ ! -f "${DEPS}/lib/libunbound.a" ]; then
+                if [ ! -f "${DEPS}/usr/lib/libzmq.a" ] || [ ! -f "${DEPS}/usr/lib/libunbound.a" ]; then
                   python3 - "${DEPS}" "${JOBS}" "${PREFIX_FLAGS}" <<\PY
           import hashlib, os, re, subprocess, sys, tempfile, urllib.request
 
@@ -172,32 +171,35 @@ jobs:
               flags = f"-O2 {pflags} -ffile-prefix-map={src}={name} -fdebug-prefix-map={src}={name}"
               return dict(os.environ, CFLAGS=flags, CXXFLAGS=flags)
 
-          if not os.path.exists(os.path.join(deps, "lib/libzmq.a")):
+          if not os.path.exists(os.path.join(deps, "usr/lib/libzmq.a")):
               with tempfile.TemporaryDirectory() as tmp:
                   info = parse_mk("/work/contrib/depends/packages/zeromq.mk")
                   src = fetch_and_extract(info, tmp)
                   env = make_env(src, "zeromq")
                   subprocess.check_call([
-                      "./configure", f"--prefix={deps}",
+                      "./configure", "--prefix=/usr",
                       "--disable-shared", "--enable-static",
                       "--without-documentation", "--without-libsodium",
                       "--disable-curve", "--disable-libbsd", "--disable-Werror"
                   ], cwd=src, env=env)
                   subprocess.check_call(["make", f"-j{jobs}", "src/libzmq.la"], cwd=src, env=env)
                   subprocess.check_call([
-                      "make", "install-libLTLIBRARIES", "install-includeHEADERS", "install-pkgconfigDATA"
+                      "make", f"DESTDIR={deps}",
+                      "install-libLTLIBRARIES", "install-includeHEADERS", "install-pkgconfigDATA"
                   ], cwd=src, env=env)
 
-          if not os.path.exists(os.path.join(deps, "lib/libunbound.a")):
+          if not os.path.exists(os.path.join(deps, "usr/lib/libunbound.a")):
               with tempfile.TemporaryDirectory() as tmp:
                   info = parse_mk("/work/contrib/depends/packages/unbound.mk")
                   src = fetch_and_extract(info, tmp)
                   env = make_env(src, "unbound")
                   subprocess.check_call([
-                      "./configure", f"--prefix={deps}",
+                      "./configure", "--prefix=/usr",
                       "--sysconfdir=/etc",
                       "--with-conf-file=/etc/unbound/unbound.conf",
                       "--with-run-dir=/etc/unbound",
+                      "--with-chroot-dir=",
+                      "--with-pidfile=/run/unbound.pid",
                       "--with-rootkey-file=/etc/unbound/root.key",
                       "--disable-shared", "--enable-static",
                       "--with-ssl=/usr", "--with-libexpat=/usr",
@@ -205,7 +207,7 @@ jobs:
                       "--without-pythonmodule", "--disable-gost"
                   ], cwd=src, env=env)
                   subprocess.check_call(["make", f"-j{jobs}", "lib"], cwd=src, env=env)
-                  subprocess.check_call(["make", "install-lib"], cwd=src, env=env)
+                  subprocess.check_call(["make", f"DESTDIR={deps}", "install-lib"], cwd=src, env=env)
           PY
                 fi
 
@@ -220,7 +222,6 @@ jobs:
                   TARGETS="${TARGETS} unit_tests"
                 fi
 
-                export PKG_CONFIG_PATH="${DEPS}/lib/pkgconfig"
                 cmake -G Ninja -S /work -B /work/build/release \
                   -DCMAKE_BUILD_TYPE=Release \
                   -DSTATIC=ON \
@@ -232,11 +233,11 @@ jobs:
                   -DBUILD_TESTS="${CMAKE_TESTS}" \
                   -DBoost_USE_STATIC_LIBS=ON \
                   -DBoost_NO_BOOST_CMAKE=ON \
-                  -DCMAKE_PREFIX_PATH="${DEPS}" \
-                  -DZMQ_INCLUDE_PATH="${DEPS}/include" \
-                  -DZMQ_LIB="${DEPS}/lib/libzmq.a" \
-                  -DUNBOUND_INCLUDE_DIR="${DEPS}/include" \
-                  -DUNBOUND_LIBRARIES="${DEPS}/lib/libunbound.a" \
+                  -DCMAKE_PREFIX_PATH="${DEPS}/usr" \
+                  -DZMQ_INCLUDE_PATH="${DEPS}/usr/include" \
+                  -DZMQ_LIB="${DEPS}/usr/lib/libzmq.a" \
+                  -DUNBOUND_INCLUDE_DIR="${DEPS}/usr/include" \
+                  -DUNBOUND_LIBRARIES="${DEPS}/usr/lib/libunbound.a" \
                   -D_pie_ld=OFF \
                   -D_Wl__pie_ld=OFF \
                   -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
@@ -285,7 +286,11 @@ jobs:
             fi
             sleep 1
           done
-          grep -Eq '"status"[[:space:]]*:[[:space:]]*"OK"' <<< "${INFO}"
+          if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"OK"' <<< "${INFO}"; then
+            echo "Smoke test FAILED; ombred.log:"
+            cat "${TMPD}/ombred.log" || true
+            exit 1
+          fi
           kill "${PID}" && wait "${PID}" || true
           trap - EXIT
           rm -rf "${TMPD}"
