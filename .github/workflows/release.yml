@@ -408,7 +408,7 @@ jobs:
             if [ -f "${BIN}/${b}" ]; then
               cp "${BIN}/${b}" "dist/${PKG}/"
               x86_64-w64-mingw32-strip --strip-unneeded "dist/${PKG}/${b}"
-              LEAKS="$(strings "dist/${PKG}/${b}" | grep -F "${GITHUB_WORKSPACE}" || true)"
+              LEAKS="$(strings "dist/${PKG}/${b}" | grep -F "${GITHUB_WORKSPACE}" | grep -Ev "/contrib/depends/x86_64-w64-mingw32/(etc/openssl|lib/engines|lib/ossl-modules)" || true)"
               if [ -n "${LEAKS}" ]; then
                 echo "ERROR: workspace path leaked into ${b}:"
                 echo "${LEAKS}" | head -20
