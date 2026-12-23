@@ -89,7 +89,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/musl-deps
-          key: musl-deps-${{ matrix.target }}-alpine321-${{ hashFiles('contrib/depends/packages/zeromq.mk', 'contrib/depends/packages/unbound.mk') }}
+          key: musl-deps-v2-${{ matrix.target }}-alpine321-${{ hashFiles('contrib/depends/packages/zeromq.mk', 'contrib/depends/packages/unbound.mk') }}
 
       - name: Build 100% static musl binaries in Alpine container
         env:
@@ -126,7 +126,7 @@ jobs:
                 # Build static libzmq.a and libunbound.a using exact pinned versions/hashes from contrib/depends
                 if [ ! -f "${DEPS}/lib/libzmq.a" ] || [ ! -f "${DEPS}/lib/libunbound.a" ]; then
                   python3 - "${DEPS}" "${JOBS}" "${PREFIX_FLAGS}" <<\PY
-          import hashlib, os, re, shutil, subprocess, sys, tempfile, urllib.request
+          import hashlib, os, re, subprocess, sys, tempfile, urllib.request
 
           deps, jobs, pflags = sys.argv[1], sys.argv[2], sys.argv[3]
           fallback = "https://downloads.getmonero.org/depends-sources"
@@ -168,12 +168,15 @@ jobs:
               dirs = [d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d))]
               return os.path.join(work, dirs[0])
 
-          env = dict(os.environ, CFLAGS=f"-O2 {pflags}", CXXFLAGS=f"-O2 {pflags}")
+          def make_env(src, name):
+              flags = f"-O2 {pflags} -ffile-prefix-map={src}={name} -fdebug-prefix-map={src}={name}"
+              return dict(os.environ, CFLAGS=flags, CXXFLAGS=flags)
 
           if not os.path.exists(os.path.join(deps, "lib/libzmq.a")):
               with tempfile.TemporaryDirectory() as tmp:
                   info = parse_mk("/work/contrib/depends/packages/zeromq.mk")
                   src = fetch_and_extract(info, tmp)
+                  env = make_env(src, "zeromq")
                   subprocess.check_call([
                       "./configure", f"--prefix={deps}",
                       "--disable-shared", "--enable-static",
@@ -189,8 +192,13 @@ jobs:
               with tempfile.TemporaryDirectory() as tmp:
                   info = parse_mk("/work/contrib/depends/packages/unbound.mk")
                   src = fetch_and_extract(info, tmp)
+                  env = make_env(src, "unbound")
                   subprocess.check_call([
                       "./configure", f"--prefix={deps}",
+                      "--sysconfdir=/etc",
+                      "--with-conf-file=/etc/unbound/unbound.conf",
+                      "--with-run-dir=/etc/unbound",
+                      "--with-rootkey-file=/etc/unbound/root.key",
                       "--disable-shared", "--enable-static",
                       "--with-ssl=/usr", "--with-libexpat=/usr",
                       "--disable-flto", "--without-pyunbound",
@@ -201,11 +209,8 @@ jobs:
           PY
                 fi
 
-                # Detect whether Alpine boost1.84-static references ICU
-                EXTRA_LIBS="-lncursesw -lexpat -lssl -lcrypto -lz"
-                if nm -u /usr/lib/libboost_locale.a 2>/dev/null | grep -q "icu_"; then
-                  EXTRA_LIBS="-licui18n -licuuc -licudata ${EXTRA_LIBS}"
-                fi
+                # Alpine boost1.84-static links against ICU; pass full static tail libs unconditionally
+                EXTRA_LIBS="-licui18n -licuuc -licudata -lncursesw -lexpat -lssl -lcrypto -lz"
                 echo "Static tail libraries: ${EXTRA_LIBS}"
 
                 CMAKE_TESTS="OFF"
@@ -253,7 +258,8 @@ jobs:
 
           for b in "${CORE_BINS[@]}"; do
             file "${BIN}/${b}"
-            if readelf -l "${BIN}/${b}" | grep -q 'INTERP'; then
+            PHDRS="$(readelf -l "${BIN}/${b}")"
+            if grep -q 'INTERP' <<< "${PHDRS}"; then
               echo "ERROR: ${b} is dynamically linked!"
               readelf -d "${BIN}/${b}" || true
               exit 1
@@ -270,14 +276,16 @@ jobs:
             --log-file "${TMPD}/ombred.log" >/dev/null 2>&1 &
           PID=$!
           trap 'kill "${PID}" 2>/dev/null || true; rm -rf "${TMPD}"' EXIT
+          INFO=""
           for _ in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:48944/get_info | grep -q '"status": "OK"'; then
+            INFO="$(curl -sf http://127.0.0.1:48944/get_info || true)"
+            if grep -Eq '"status"[[:space:]]*:[[:space:]]*"OK"' <<< "${INFO}"; then
               echo "Smoke test OK: ombred answered /get_info on glibc host"
               break
             fi
             sleep 1
           done
-          curl -sf http://127.0.0.1:48944/get_info | grep -q '"status": "OK"'
+          grep -Eq '"status"[[:space:]]*:[[:space:]]*"OK"' <<< "${INFO}"
           kill "${PID}" && wait "${PID}" || true
           trap - EXIT
           rm -rf "${TMPD}"
@@ -293,8 +301,10 @@ jobs:
             if [ -f "${BIN}/${b}" ]; then
               cp "${BIN}/${b}" "dist/${PKG}/"
               strip --strip-unneeded "dist/${PKG}/${b}"
-              if grep -aF -e "${GITHUB_WORKSPACE}" -e "/work/" "dist/${PKG}/${b}"; then
-                echo "ERROR: build path leaked into ${b}"
+              LEAKS="$(strings "dist/${PKG}/${b}" | grep -F -e "${GITHUB_WORKSPACE}" -e "/work/" || true)"
+              if [ -n "${LEAKS}" ]; then
+                echo "ERROR: build path leaked into ${b}:"
+                echo "${LEAKS}" | head -20
                 exit 1
               fi
             fi
@@ -381,8 +391,9 @@ jobs:
           OPT_BINS=(ombre-blockchain-export ombre-blockchain-import ombre-blockchain-prune)
           for b in "${CORE_BINS[@]}"; do
             "${BIN}/${b}" --version
-            otool -L "${BIN}/${b}"
-            if otool -L "${BIN}/${b}" | grep -q '/opt/homebrew'; then
+            DEPS_OUT="$(otool -L "${BIN}/${b}")"
+            echo "${DEPS_OUT}"
+            if grep -q '/opt/homebrew' <<< "${DEPS_OUT}"; then
               echo "WARNING: ${b} links dynamically to Homebrew; consider contrib/depends for portable macOS builds"
             fi
           done
@@ -427,8 +438,9 @@ jobs:
           OPT_BINS=(ombre-blockchain-export.exe ombre-blockchain-import.exe ombre-blockchain-prune.exe)
           for b in "${CORE_BINS[@]}"; do
             "${BIN}/${b}" --version
-            ldd "${BIN}/${b}"
-            if ldd "${BIN}/${b}" | grep -qi '/mingw64/bin/'; then
+            LDD_OUT="$(ldd "${BIN}/${b}")"
+            echo "${LDD_OUT}"
+            if grep -qi '/mingw64/bin/' <<< "${LDD_OUT}"; then
               echo "ERROR: ${b} still depends on MSYS2 DLLs!"
               exit 1
             fi
@@ -494,4 +506,3 @@ jobs:
             artifacts/ombre-*.tar.xz
             artifacts/ombre-*.zip
             artifacts/SHA256SUMS
-
