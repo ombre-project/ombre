@@ -46,12 +46,12 @@ jobs:
           target = target or "all"
 
           linux_all = [
-              {"target": "linux-x86_64", "os": "ubuntu-24.04", "arch": "x86-64", "jobs": 4},
-              {"target": "linux-arm64", "os": "ubuntu-24.04-arm", "arch": "armv8-a", "jobs": 4},
+              {"target": "linux-x86_64", "os": "ubuntu-24.04", "arch": "x86-64", "build_tag": "linux-x64", "jobs": 4},
+              {"target": "linux-arm64", "os": "ubuntu-24.04-arm", "arch": "armv8-a", "build_tag": "linux-armv8", "jobs": 4},
           ]
           desktop_all = [
-              {"target": "macos-arm64", "os": "macos-15", "arch": "armv8-a", "jobs": 3},
-              {"target": "windows-x86_64", "os": "windows-2025", "arch": "x86-64", "jobs": 4},
+              {"target": "macos-arm64", "os": "macos-15", "arch": "armv8-a", "build_tag": "mac-armv8", "jobs": 3},
+              {"target": "windows-x86_64", "os": "windows-2025", "arch": "x86-64", "build_tag": "win-x64", "jobs": 4},
           ]
 
           linux = [x for x in linux_all if target in ("all", x["target"])]
@@ -85,21 +85,17 @@ jobs:
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
           df -h /
 
-      - name: Cache contrib/depends
+      - name: Cache static libzmq & libunbound
         uses: actions/cache@v4
         with:
-          path: |
-            contrib/depends/sources
-            contrib/depends/built
-            contrib/depends/*-linux-musl
-          key: depends-${{ matrix.target }}-alpine321-${{ hashFiles('contrib/depends/**') }}
-          restore-keys: |
-            depends-${{ matrix.target }}-alpine321-
+          path: build/musl-deps
+          key: musl-deps-${{ matrix.target }}-alpine321-${{ hashFiles('contrib/depends/packages/zeromq.mk', 'contrib/depends/packages/unbound.mk') }}
 
-      - name: Build static musl binaries in Alpine container
+      - name: Build 100% static musl binaries in Alpine container
         env:
           JOBS: ${{ matrix.jobs }}
           ARCH: ${{ matrix.arch }}
+          BUILD_TAG: ${{ matrix.build_tag }}
           RUN_TESTS: ${{ github.event_name == 'workflow_dispatch' && inputs.run_unit_tests }}
         run: |
           HOST_UID="$(id -u)"
@@ -107,45 +103,149 @@ jobs:
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/work" \
             -w /work \
-            -e JOBS -e ARCH -e RUN_TESTS -e HOST_UID -e HOST_GID \
+            -e JOBS -e ARCH -e BUILD_TAG -e RUN_TESTS -e HOST_UID -e HOST_GID \
             alpine:3.21 sh -eu -c '
               apk add --no-cache \
-                build-base cmake ninja pkgconf git perl python3 curl patch \
-                autoconf automake libtool linux-headers bash tar xz gzip bzip2 gperf file binutils
+                bash build-base cmake ninja pkgconf git perl python3 curl tar xz gzip bzip2 \
+                autoconf automake libtool linux-headers binutils file \
+                boost1.84-dev boost1.84-static \
+                icu-dev icu-static \
+                openssl-dev openssl-libs-static \
+                libsodium-dev libsodium-static \
+                expat-dev expat-static \
+                readline-dev readline-static \
+                ncurses-dev ncurses-static \
+                zlib-dev zlib-static
 
-              git config --global --add safe.directory /work
-              HOST="$(./contrib/depends/config.guess)"
-              echo "Building contrib/depends for HOST=${HOST}"
+              bash -euo pipefail -c '\''
+                git config --global --add safe.directory /work
+                DEPS="/work/build/musl-deps"
+                mkdir -p "${DEPS}"
+                PREFIX_FLAGS="-ffile-prefix-map=/work=ombre -fdebug-prefix-map=/work=ombre"
 
-              make -C contrib/depends HOST="${HOST}" -j"${JOBS}" NO_QT=1
+                # Build static libzmq.a and libunbound.a using exact pinned versions/hashes from contrib/depends
+                if [ ! -f "${DEPS}/lib/libzmq.a" ] || [ ! -f "${DEPS}/lib/libunbound.a" ]; then
+                  python3 - "${DEPS}" "${JOBS}" "${PREFIX_FLAGS}" <<\PY
+          import hashlib, os, re, shutil, subprocess, sys, tempfile, urllib.request
 
-              PREFIX_FLAGS="-ffile-prefix-map=/work=ombre -fdebug-prefix-map=/work=ombre"
-              CMAKE_TESTS="OFF"
-              TARGETS="daemon simplewallet wallet_rpc_server blockchain_export blockchain_import blockchain_prune"
-              if [ "${RUN_TESTS}" = "true" ]; then
-                CMAKE_TESTS="ON"
-                TARGETS="${TARGETS} unit_tests"
-              fi
+          deps, jobs, pflags = sys.argv[1], sys.argv[2], sys.argv[3]
+          fallback = "https://downloads.getmonero.org/depends-sources"
 
-              cmake -G Ninja -S /work -B /work/build/release \
-                -DCMAKE_TOOLCHAIN_FILE="/work/contrib/depends/${HOST}/share/toolchain.cmake" \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DSTATIC=ON \
-                -DBUILD_64=ON \
-                -DARCH="${ARCH}" \
-                -DSTACK_TRACE=OFF \
-                -DUSE_DEVICE_TREZOR=OFF \
-                -DBUILD_TESTS="${CMAKE_TESTS}" \
-                -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
-                -DCMAKE_CXX_FLAGS="${PREFIX_FLAGS}" \
-                -DCMAKE_EXE_LINKER_FLAGS="-static"
+          def parse_mk(path):
+              raw = open(path).read()
+              pkg = re.search(r"^package\s*=\s*(\S+)", raw, re.M).group(1)
+              vals = {"package": pkg}
+              for line in raw.splitlines():
+                  m = re.match(r"^\$\(package\)_(\w+)\s*[:?+]?=\s*(.+)$", line.strip())
+                  if m:
+                      vals[m.group(1)] = m.group(2).strip()
+              def expand(s):
+                  for _ in range(5):
+                      s = s.replace("$(package)", pkg)
+                      s = re.sub(r"\$\(\$\(package\)_(\w+)\)", lambda x: vals.get(x.group(1), ""), s)
+                      s = re.sub(r"\$\(" + re.escape(pkg) + r"_(\w+)\)", lambda x: vals.get(x.group(1), ""), s)
+                  return s
+              return {k: expand(v) for k, v in vals.items()}
 
-              cmake --build /work/build/release --parallel "${JOBS}" --target ${TARGETS}
+          def fetch_and_extract(info, work):
+              fname = info["file_name"]
+              expected = info["sha256_hash"].lower()
+              dest = os.path.join(work, fname)
+              urls = [info["download_path"].rstrip("/") + "/" + fname, f"{fallback}/{fname}"]
+              for url in urls:
+                  try:
+                      print(f"Downloading {url}", flush=True)
+                      urllib.request.urlretrieve(url, dest)
+                      digest = hashlib.sha256(open(dest, "rb").read()).hexdigest().lower()
+                      if digest == expected:
+                          break
+                      print(f"Checksum mismatch from {url}: got {digest}, want {expected}", flush=True)
+                  except Exception as e:
+                      print(f"Download failed from {url}: {e}", flush=True)
+              else:
+                  sys.exit(f"Failed to download verified {fname}")
+              subprocess.check_call(["tar", "-xf", dest, "-C", work])
+              dirs = [d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d))]
+              return os.path.join(work, dirs[0])
 
-              chown -R "${HOST_UID}:${HOST_GID}" /work/contrib/depends /work/build
+          env = dict(os.environ, CFLAGS=f"-O2 {pflags}", CXXFLAGS=f"-O2 {pflags}")
+
+          if not os.path.exists(os.path.join(deps, "lib/libzmq.a")):
+              with tempfile.TemporaryDirectory() as tmp:
+                  info = parse_mk("/work/contrib/depends/packages/zeromq.mk")
+                  src = fetch_and_extract(info, tmp)
+                  subprocess.check_call([
+                      "./configure", f"--prefix={deps}",
+                      "--disable-shared", "--enable-static",
+                      "--without-documentation", "--without-libsodium",
+                      "--disable-curve", "--disable-libbsd", "--disable-Werror"
+                  ], cwd=src, env=env)
+                  subprocess.check_call(["make", f"-j{jobs}", "src/libzmq.la"], cwd=src, env=env)
+                  subprocess.check_call([
+                      "make", "install-libLTLIBRARIES", "install-includeHEADERS", "install-pkgconfigDATA"
+                  ], cwd=src, env=env)
+
+          if not os.path.exists(os.path.join(deps, "lib/libunbound.a")):
+              with tempfile.TemporaryDirectory() as tmp:
+                  info = parse_mk("/work/contrib/depends/packages/unbound.mk")
+                  src = fetch_and_extract(info, tmp)
+                  subprocess.check_call([
+                      "./configure", f"--prefix={deps}",
+                      "--disable-shared", "--enable-static",
+                      "--with-ssl=/usr", "--with-libexpat=/usr",
+                      "--disable-flto", "--without-pyunbound",
+                      "--without-pythonmodule", "--disable-gost"
+                  ], cwd=src, env=env)
+                  subprocess.check_call(["make", f"-j{jobs}", "lib"], cwd=src, env=env)
+                  subprocess.check_call(["make", "install-lib"], cwd=src, env=env)
+          PY
+                fi
+
+                # Detect whether Alpine boost1.84-static references ICU
+                EXTRA_LIBS="-lncursesw -lexpat -lssl -lcrypto -lz"
+                if nm -u /usr/lib/libboost_locale.a 2>/dev/null | grep -q "icu_"; then
+                  EXTRA_LIBS="-licui18n -licuuc -licudata ${EXTRA_LIBS}"
+                fi
+                echo "Static tail libraries: ${EXTRA_LIBS}"
+
+                CMAKE_TESTS="OFF"
+                TARGETS="daemon simplewallet wallet_rpc_server blockchain_export blockchain_import blockchain_prune"
+                if [ "${RUN_TESTS}" = "true" ]; then
+                  CMAKE_TESTS="ON"
+                  TARGETS="${TARGETS} unit_tests"
+                fi
+
+                export PKG_CONFIG_PATH="${DEPS}/lib/pkgconfig"
+                cmake -G Ninja -S /work -B /work/build/release \
+                  -DCMAKE_BUILD_TYPE=Release \
+                  -DSTATIC=ON \
+                  -DBUILD_64=ON \
+                  -DARCH="${ARCH}" \
+                  -DBUILD_TAG="${BUILD_TAG}" \
+                  -DSTACK_TRACE=OFF \
+                  -DUSE_DEVICE_TREZOR=OFF \
+                  -DBUILD_TESTS="${CMAKE_TESTS}" \
+                  -DBoost_USE_STATIC_LIBS=ON \
+                  -DBoost_NO_BOOST_CMAKE=ON \
+                  -DCMAKE_PREFIX_PATH="${DEPS}" \
+                  -DZMQ_INCLUDE_PATH="${DEPS}/include" \
+                  -DZMQ_LIB="${DEPS}/lib/libzmq.a" \
+                  -DUNBOUND_INCLUDE_DIR="${DEPS}/include" \
+                  -DUNBOUND_LIBRARIES="${DEPS}/lib/libunbound.a" \
+                  -D_pie_ld=OFF \
+                  -D_Wl__pie_ld=OFF \
+                  -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
+                  -DCMAKE_CXX_FLAGS="${PREFIX_FLAGS}" \
+                  -DCMAKE_EXE_LINKER_FLAGS="-static -no-pie" \
+                  -DCMAKE_C_STANDARD_LIBRARIES="${EXTRA_LIBS}" \
+                  -DCMAKE_CXX_STANDARD_LIBRARIES="${EXTRA_LIBS}"
+
+                cmake --build /work/build/release --parallel "${JOBS}" --target ${TARGETS}
+                chown -R "${HOST_UID}:${HOST_GID}" /work/build
+              '\''
             '
 
-      - name: Verify static linking, path hygiene & live RPC smoke test on glibc host
+      - name: Verify 100% static linking, path hygiene & live RPC smoke test on glibc host
         run: |
           BIN="build/release/bin"
           CORE_BINS=(ombred ombre-wallet-cli ombre-wallet-rpc)
@@ -268,6 +368,7 @@ jobs:
             -DSTATIC=ON \
             -DBUILD_64=ON \
             -DARCH="${{ matrix.arch }}" \
+            -DBUILD_TAG="${{ matrix.build_tag }}" \
             -DUSE_DEVICE_TREZOR=OFF \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
             -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
@@ -305,13 +406,17 @@ jobs:
         shell: msys2 {0}
         run: |
           WS="$(cygpath -m "${GITHUB_WORKSPACE}")"
+          MSYS2_DIR="$(cd "${MINGW_PREFIX}/.." && pwd -W)"
           PREFIX_FLAGS="-ffile-prefix-map=${WS}=ombre -fdebug-prefix-map=${WS}=ombre"
           cmake -G Ninja -S . -B build/release \
             -DCMAKE_BUILD_TYPE=Release \
             -DSTATIC=ON \
             -DBUILD_64=ON \
             -DARCH="${{ matrix.arch }}" \
+            -DBUILD_TAG="${{ matrix.build_tag }}" \
             -DUSE_DEVICE_TREZOR=OFF \
+            -DCMAKE_TOOLCHAIN_FILE="${WS}/cmake/64-bit-toolchain.cmake" \
+            -DMSYS2_FOLDER="${MSYS2_DIR}" \
             -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
             -DCMAKE_CXX_FLAGS="${PREFIX_FLAGS}"
           cmake --build build/release --parallel ${{ matrix.jobs }} \
@@ -389,3 +494,4 @@ jobs:
             artifacts/ombre-*.tar.xz
             artifacts/ombre-*.zip
             artifacts/SHA256SUMS
+
