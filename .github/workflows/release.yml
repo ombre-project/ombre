@@ -31,8 +31,8 @@ jobs:
     outputs:
       linux: ${{ steps.pick.outputs.linux }}
       has_linux: ${{ steps.pick.outputs.has_linux }}
-      desktop: ${{ steps.pick.outputs.desktop }}
-      has_desktop: ${{ steps.pick.outputs.has_desktop }}
+      has_windows: ${{ steps.pick.outputs.has_windows }}
+      has_macos: ${{ steps.pick.outputs.has_macos }}
     steps:
       - id: pick
         env:
@@ -49,18 +49,12 @@ jobs:
               {"target": "linux-x86_64", "os": "ubuntu-24.04", "arch": "x86-64", "build_tag": "linux-x64", "jobs": 4},
               {"target": "linux-arm64", "os": "ubuntu-24.04-arm", "arch": "armv8-a", "build_tag": "linux-armv8", "jobs": 4},
           ]
-          desktop_all = [
-              {"target": "macos-arm64", "os": "macos-15", "arch": "armv8-a", "build_tag": "mac-armv8", "jobs": 3},
-              {"target": "windows-x86_64", "os": "windows-2025", "arch": "x86-64", "build_tag": "win-x64", "jobs": 4},
-          ]
-
           linux = [x for x in linux_all if target in ("all", x["target"])]
-          desktop = [x for x in desktop_all if target in ("all", x["target"])]
 
           print(f"linux={json.dumps(linux)}")
           print(f"has_linux={'true' if linux else 'false'}")
-          print(f"desktop={json.dumps(desktop)}")
-          print(f"has_desktop={'true' if desktop else 'false'}")
+          print(f"has_windows={'true' if target in ('all', 'windows-x86_64') else 'false'}")
+          print(f"has_macos={'true' if target in ('all', 'macos-arm64') else 'false'}")
           PY
 
   build-linux:
@@ -122,7 +116,6 @@ jobs:
                 mkdir -p "${DEPS}"
                 PREFIX_FLAGS="-ffile-prefix-map=/work=ombre -fdebug-prefix-map=/work=ombre"
 
-                # Build static libzmq.a and libunbound.a using exact pinned versions/hashes from contrib/depends
                 if [ ! -f "${DEPS}/usr/lib/libzmq.a" ] || [ ! -f "${DEPS}/usr/lib/libunbound.a" ]; then
                   python3 - "${DEPS}" "${JOBS}" "${PREFIX_FLAGS}" <<\PY
           import hashlib, os, re, subprocess, sys, tempfile, urllib.request
@@ -211,7 +204,6 @@ jobs:
           PY
                 fi
 
-                # Alpine boost1.84-static links against ICU; pass full static tail libs unconditionally
                 EXTRA_LIBS="-licui18n -licuuc -licudata -lncursesw -lexpat -lssl -lcrypto -lz"
                 echo "Static tail libraries: ${EXTRA_LIBS}"
 
@@ -330,16 +322,120 @@ jobs:
             dist/ombre-*.tar.xz
             dist/ombre-*.sha256
 
-  build-desktop:
-    name: ${{ matrix.target }}
+  build-windows:
+    name: windows-x86_64 (static mingw-w64)
     needs: plan
-    if: ${{ needs.plan.outputs.has_desktop == 'true' }}
-    runs-on: ${{ matrix.os }}
+    if: ${{ needs.plan.outputs.has_windows == 'true' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJson(needs.plan.outputs.desktop) }}
+
+    steps:
+      - name: Checkout Ombre
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Free host disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h /
+
+      - name: Install MinGW-w64 cross-toolchain (POSIX threads)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config git curl patch \
+            autoconf automake libtool bison flex gperf python3 bc \
+            bzip2 xz-utils zip \
+            g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          x86_64-w64-mingw32-g++ --version
+
+      - name: Cache contrib/depends (windows-x86_64)
+        uses: actions/cache@v4
+        with:
+          path: |
+            contrib/depends/sources
+            contrib/depends/built
+            contrib/depends/x86_64-w64-mingw32
+          key: depends-win64-v1-ubuntu2404-${{ hashFiles('contrib/depends/**') }}
+          restore-keys: |
+            depends-win64-v1-ubuntu2404-
+
+      - name: Build static Windows dependencies via contrib/depends
+        run: |
+          make -C contrib/depends HOST=x86_64-w64-mingw32 GITIAN=1 -j4
+
+      - name: Cross-compile & package Windows x86_64 binaries
+        run: |
+          mkdir -p build/win64
+          cat > build/win64/toolchain-wrapper.cmake <<EOF
+          include("${GITHUB_WORKSPACE}/contrib/depends/x86_64-w64-mingw32/share/toolchain.cmake")
+          add_compile_options("-ffile-prefix-map=${GITHUB_WORKSPACE}=ombre" "-fdebug-prefix-map=${GITHUB_WORKSPACE}=ombre")
+          EOF
+
+          cmake -G Ninja -S . -B build/win64/release \
+            -DCMAKE_TOOLCHAIN_FILE="${GITHUB_WORKSPACE}/build/win64/toolchain-wrapper.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TAG="win-x64" \
+            -DUSE_DEVICE_TREZOR=OFF \
+            -DBUILD_TESTS=OFF
+          cmake --build build/win64/release --parallel 4 \
+            --target daemon simplewallet wallet_rpc_server blockchain_export blockchain_import blockchain_prune
+
+          BIN="build/win64/release/bin"
+          CORE_BINS=(ombred.exe ombre-wallet-cli.exe ombre-wallet-rpc.exe)
+          OPT_BINS=(ombre-blockchain-export.exe ombre-blockchain-import.exe ombre-blockchain-prune.exe)
+
+          for b in "${CORE_BINS[@]}"; do
+            file "${BIN}/${b}"
+            IMPORTS="$(x86_64-w64-mingw32-objdump -p "${BIN}/${b}" | awk '/DLL Name:/{print $3}')"
+            echo "=== ${b} DLL imports ==="
+            echo "${IMPORTS}"
+            BAD_DLLS="$(grep -iEv '^(kernel32|ws2_32|wsock32|advapi32|msvcrt|user32|crypt32|iphlpapi|shell32|setupapi|rpcrt4|bcrypt|ole32|oleaut32|hid|shlwapi|ntdll|mswsock|secur32|winmm|gdi32|comctl32|comdlg32|psapi|netapi32|userenv|dbghelp|version|wldap32|dnsapi|ucrtbase|api-ms-win-.*)\.dll$' <<< "${IMPORTS}" || true)"
+            if [ -n "${BAD_DLLS}" ]; then
+              echo "ERROR: ${b} depends on non-Windows DLLs:"
+              echo "${BAD_DLLS}"
+              exit 1
+            fi
+          done
+
+          TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
+          PKG="ombre-${TAG}-windows-x86_64"
+          mkdir -p "dist/${PKG}"
+          for b in "${CORE_BINS[@]}" "${OPT_BINS[@]}"; do
+            if [ -f "${BIN}/${b}" ]; then
+              cp "${BIN}/${b}" "dist/${PKG}/"
+              x86_64-w64-mingw32-strip --strip-unneeded "dist/${PKG}/${b}"
+              LEAKS="$(strings "dist/${PKG}/${b}" | grep -F "${GITHUB_WORKSPACE}" || true)"
+              if [ -n "${LEAKS}" ]; then
+                echo "ERROR: workspace path leaked into ${b}:"
+                echo "${LEAKS}" | head -20
+                exit 1
+              fi
+            fi
+          done
+          cp LICENSE README.md "dist/${PKG}/"
+          [ -f utils/ombre/legacy.py ] && cp utils/ombre/legacy.py "dist/${PKG}/"
+
+          (cd dist && zip -r "${PKG}.zip" "${PKG}" && sha256sum "${PKG}.zip" > "${PKG}.zip.sha256")
+          cat "dist/${PKG}.zip.sha256"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ombre-windows-x86_64
+          path: |
+            dist/ombre-*.zip
+            dist/ombre-*.sha256
+
+  build-macos:
+    name: macos-arm64
+    needs: plan
+    if: ${{ needs.plan.outputs.has_macos == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 180
 
     steps:
       - name: Checkout Ombre
@@ -348,47 +444,23 @@ jobs:
           submodules: recursive
 
       - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
         run: |
           brew install cmake ninja pkg-config boost openssl@3 zeromq libsodium unbound hidapi libusb protobuf expat
 
-      - name: Setup MSYS2 (Windows)
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-boost
-            mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-zeromq
-            mingw-w64-x86_64-libsodium
-            mingw-w64-x86_64-unbound
-            mingw-w64-x86_64-hidapi
-            mingw-w64-x86_64-libusb
-            mingw-w64-x86_64-protobuf
-            mingw-w64-x86_64-expat
-            mingw-w64-x86_64-icu
-            git zip
-
       - name: Build & package (macOS)
-        if: runner.os == 'macOS'
         run: |
           PREFIX_FLAGS="-ffile-prefix-map=${GITHUB_WORKSPACE}=ombre -fdebug-prefix-map=${GITHUB_WORKSPACE}=ombre"
           cmake -G Ninja -S . -B build/release \
             -DCMAKE_BUILD_TYPE=Release \
             -DSTATIC=ON \
             -DBUILD_64=ON \
-            -DARCH="${{ matrix.arch }}" \
-            -DBUILD_TAG="${{ matrix.build_tag }}" \
+            -DARCH="armv8-a" \
+            -DBUILD_TAG="mac-armv8" \
             -DUSE_DEVICE_TREZOR=OFF \
             -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
             -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
             -DCMAKE_CXX_FLAGS="${PREFIX_FLAGS}"
-          cmake --build build/release --parallel ${{ matrix.jobs }} \
+          cmake --build build/release --parallel 3 \
             --target daemon simplewallet wallet_rpc_server blockchain_export blockchain_import blockchain_prune
 
           BIN="build/release/bin"
@@ -404,7 +476,7 @@ jobs:
           done
 
           TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
-          PKG="ombre-${TAG}-${{ matrix.target }}"
+          PKG="ombre-${TAG}-macos-arm64"
           mkdir -p "dist/${PKG}"
           for b in "${CORE_BINS[@]}" "${OPT_BINS[@]}"; do
             if [ -f "${BIN}/${b}" ]; then
@@ -417,65 +489,17 @@ jobs:
           tar -C dist -cJf "dist/${PKG}.tar.xz" "${PKG}"
           (cd dist && shasum -a 256 "${PKG}.tar.xz" > "${PKG}.tar.xz.sha256")
 
-      - name: Build & package (Windows)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: |
-          WS="$(cygpath -m "${GITHUB_WORKSPACE}")"
-          MSYS2_DIR="$(cd "${MINGW_PREFIX}/.." && pwd -W)"
-          PREFIX_FLAGS="-ffile-prefix-map=${WS}=ombre -fdebug-prefix-map=${WS}=ombre"
-          cmake -G Ninja -S . -B build/release \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DSTATIC=ON \
-            -DBUILD_64=ON \
-            -DARCH="${{ matrix.arch }}" \
-            -DBUILD_TAG="${{ matrix.build_tag }}" \
-            -DUSE_DEVICE_TREZOR=OFF \
-            -DCMAKE_TOOLCHAIN_FILE="${WS}/cmake/64-bit-toolchain.cmake" \
-            -DMSYS2_FOLDER="${MSYS2_DIR}" \
-            -DCMAKE_C_FLAGS="${PREFIX_FLAGS}" \
-            -DCMAKE_CXX_FLAGS="${PREFIX_FLAGS}"
-          cmake --build build/release --parallel ${{ matrix.jobs }} \
-            --target daemon simplewallet wallet_rpc_server blockchain_export blockchain_import blockchain_prune
-
-          BIN="build/release/bin"
-          CORE_BINS=(ombred.exe ombre-wallet-cli.exe ombre-wallet-rpc.exe)
-          OPT_BINS=(ombre-blockchain-export.exe ombre-blockchain-import.exe ombre-blockchain-prune.exe)
-          for b in "${CORE_BINS[@]}"; do
-            "${BIN}/${b}" --version
-            LDD_OUT="$(ldd "${BIN}/${b}")"
-            echo "${LDD_OUT}"
-            if grep -qi '/mingw64/bin/' <<< "${LDD_OUT}"; then
-              echo "ERROR: ${b} still depends on MSYS2 DLLs!"
-              exit 1
-            fi
-          done
-
-          TAG="${GITHUB_REF_NAME:-${GITHUB_SHA::9}}"
-          PKG="ombre-${TAG}-${{ matrix.target }}"
-          mkdir -p "dist/${PKG}"
-          for b in "${CORE_BINS[@]}" "${OPT_BINS[@]}"; do
-            if [ -f "${BIN}/${b}" ]; then
-              cp "${BIN}/${b}" "dist/${PKG}/"
-              strip --strip-unneeded "dist/${PKG}/${b}" || true
-            fi
-          done
-          cp LICENSE README.md "dist/${PKG}/"
-          [ -f utils/ombre/legacy.py ] && cp utils/ombre/legacy.py "dist/${PKG}/"
-          (cd dist && zip -r "${PKG}.zip" "${PKG}" && sha256sum "${PKG}.zip" > "${PKG}.zip.sha256")
-
-      - name: Upload desktop artifact
+      - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ombre-${{ matrix.target }}
+          name: ombre-macos-arm64
           path: |
             dist/ombre-*.tar.xz
-            dist/ombre-*.zip
             dist/ombre-*.sha256
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-linux, build-desktop]
+    needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -511,3 +535,5 @@ jobs:
             artifacts/ombre-*.tar.xz
             artifacts/ombre-*.zip
             artifacts/SHA256SUMS
+
+
