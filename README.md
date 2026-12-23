@@ -5,7 +5,7 @@ Copyright (c) 2014-2026, The Monero Project
 
 > **Status:** In development — no public mainnet or testnet is running yet. Mainnet currently has no seed nodes and uses a year-2100 launch placeholder, so no block after Block 1 can be mined on mainnet until launch. Public testnet is planned for Phase 5; the mainnet node, wallet, and mining commands below apply after launch.
 
-**Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5`.
+**Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5` and four later wallet fixes.
 
 Continuing the original Ombre mission—a fast **60-second** privacy coin with **no ICO, no developer premine, and no masternodes**—**Ombre "Phoenix" `v2.0.0`** upgrades the protocol to modern Monero cryptography (RingCT, Bulletproofs+, View Tags, CLSAG, RandomX) while removing the legacy 1.x development tax completely so **100% of mined block rewards go to miners**. Block 1 only re-issues the balances of verified legacy Ombre 1.x holders; legacy 1.x dev-fund addresses are excluded.
 

@@ -3,7 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.15 check. Standard library only; needs Python 3.15 or newer.
+# Commit 3.15 check, version 2 (the runner lists later checks before it). Standard library only; needs Python 3.15 or
+# newer.
 # Block 1's transaction followed from the public claims manifest alone, so anyone could build block 1 and from it
 # mine blocks 2 and later in private before the launch, dated after LAUNCH_TIMESTAMP, and publish that stored-up work
 # after the launch. Commit 3.15 gives utils/ombre/block1.py a launch secret: the transaction key takes 32 secret bytes
@@ -262,12 +263,12 @@ try:
     tool_text = open(TOOL).read()
     runner = open("tests/ombre/run-tests.py").read()
     check("README.md shows hash --secret and says that the secret is published with block 1; the release checklist "
-          "and block1.py's header give the launch steps; the runner lists this check first",
+          "and block1.py's header give the launch steps; the runner lists this check",
           "--secret <launch-secret.txt>" in readme and "The secret is published with Block 1 at launch" in readme
           and "`block1.py submit`" in checklist and "as private as the" in checklist
           and "4. At LAUNCH_TIMESTAMP, on a connected node: `submit" in tool_text
           and "once the nodes show block 1 (height 2), publish FILE" in tool_text
-          and re.search(r'CHECKS = \("commit-3\.15-check\.py", "commit-3\.14-check\.py"', runner) is not None)
+          and '"commit-3.15-check.py"' in runner)
 except Exception as e:
     check("test run completed", False, f"{type(e).__name__}: {e}")
 finally:

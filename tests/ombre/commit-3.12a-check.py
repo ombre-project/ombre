@@ -3,8 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.12a check, version 2: it also takes the unit tests' CMake file as commit 3.12b leaves it, so it runs before
-# and after that commit. Standard library only; needs Python 3.15 or newer, and the C compiler the build uses (cc).
+# Commit 3.12a check, version 3 (later commits list their unit tests in the CMake file too, so part 1 looks there for
+# 3.12a's line only). Standard library only; needs Python 3.15 or newer, and the C compiler the build uses (cc).
 # Legacy Ombre's daemon (1.x) and Ombre's keep their database in the same folder, <data folder>/lmdb, and both use
 # ~/.ombre as the default data folder. Legacy Ombre's database is LMDB version 1; every Ombre database starts at
 # version 5. Since the chain identity commit, BlockchainLMDB::open() refuses an older database instead of migrating
@@ -44,8 +44,7 @@ UNIT_TEST = "tests/unit_tests/legacy_database.cpp"
 for path in (DB_CPP, UNIT_CMAKE):
     if not os.path.isfile(path):
         sys.exit(f"{path} not found: run this from the Ombre source folder")
-UPSTREAM_BLOB = {DB_CPP: "0e9638afa445b8f170c5e4026ff8aae8d839e08a",       # Monero v0.18.5.4
-                 UNIT_CMAKE: "2415dfea8d99c2d0162afee51af5907c3a9ef855"}
+UPSTREAM_BLOB = {DB_CPP: "0e9638afa445b8f170c5e4026ff8aae8d839e08a"}       # Monero v0.18.5.4
 LIBLMDB = os.path.join(os.path.dirname(BIN), "external", "db_drivers", "liblmdb", "liblmdb.a")
 UNIT_TESTS = os.path.abspath(os.path.join(args.build, "tests", "unit_tests", "unit_tests"))
 RPC, P2P = 47744, 47743
@@ -137,10 +136,6 @@ DB_EDITS = (  # (upstream text, Ombre's text), each found exactly once in upstre
     ('MFATAL("Please run monerod once to convert the database.");',
      'MFATAL("Please run ombred once to convert the database.");'),
 )
-CMAKE_EDITS = (("  keccak.cpp\n  levin.cpp\n", "  keccak.cpp\n  legacy_database.cpp\n  levin.cpp\n"),)
-# commit 3.12b lists its unit tests, legacy_wallet.cpp, too
-CMAKE_EDITS_312B = (("  keccak.cpp\n  levin.cpp\n",
-                     "  keccak.cpp\n  legacy_database.cpp\n  legacy_wallet.cpp\n  levin.cpp\n"),)
 
 def check(name, ok, detail=""):
     print(("PASS  " if ok else "FAIL  ") + name + (f"   [{detail}]" if detail != "" else ""), flush=True)
@@ -281,14 +276,12 @@ def mode_name(mode):
 
 try:
     # 1. Source
-    for path, variants in ((DB_CPP, (DB_EDITS,)), (UNIT_CMAKE, (CMAKE_EDITS, CMAKE_EDITS_312B))):
-        have = open(path).read()
-        built = [rebuild(path, edits) for edits in variants]
-        same = any(want == have for want, _ in built)
-        want, why = built[-1]
-        check(f"source: {path} is upstream's with exactly Ombre's changes", same,
-              "" if same else (why or first_difference(want, have)))
     have = open(DB_CPP).read()
+    want, why = rebuild(DB_CPP, DB_EDITS)
+    check(f"source: {DB_CPP} is upstream's with exactly Ombre's changes", want == have,
+          why or ("" if want == have else first_difference(want, have)))
+    listed = open(UNIT_CMAKE).read().count("\n  legacy_database.cpp\n")
+    check(f"source: {UNIT_CMAKE} lists legacy_database.cpp", listed == 1, "" if listed == 1 else f"{listed} times")
     body = have[have.index(OPEN):]
     order = [body.find(s) for s in ("refuse_other_chain_database(filename);", "#ifdef WIN32", "mdb_env_create(&m_env)",
                                     "mdb_txn_begin(m_env")]

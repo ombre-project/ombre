@@ -100,6 +100,8 @@ set(unit_tests_sources
   output_selection.cpp
   vercmp.cpp
   ringdb.cpp
+  wallet_pool.cpp
+  wallet_refresh.cpp
   wallet_storage.cpp
   wipeable_string.cpp
   is_hdd.cpp
