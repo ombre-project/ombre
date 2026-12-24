@@ -30,6 +30,7 @@
 #include "gtest/gtest.h"
 
 #include "file_io_utils.h"
+#include "wallet/pending_tx_validation.h"
 #include "wallet/wallet2.h"
 #include "common/util.h"
 
@@ -265,4 +266,70 @@ TEST(wallet_storage, change_password_mem2file)
     }
 
     EXPECT_EQ(primary_address_1, primary_address_2);
+}
+
+TEST(wallet_sign, requires_the_selected_private_key)
+{
+    const epee::wipeable_string password("test-password");
+    const std::string message("message to sign");
+    const cryptonote::subaddress_index subaddress{0, 1};
+
+    tools::wallet2 full(cryptonote::MAINNET, 1, true);
+    full.generate("", password);
+    tools::wallet2 view_only(cryptonote::MAINNET, 1, true);
+    view_only.generate("", password, full.get_address(), full.get_account().get_keys().m_view_secret_key);
+    ASSERT_TRUE(view_only.watch_only());
+
+    for (const auto index : {cryptonote::subaddress_index{0, 0}, subaddress})
+    {
+        for (const auto type : {tools::wallet2::sign_with_spend_key, tools::wallet2::sign_with_view_key})
+        {
+            const std::string signature = full.sign(message, type, index);
+            const auto result = full.verify(message, full.get_subaddress(index), signature);
+            EXPECT_TRUE(result.valid);
+            EXPECT_EQ(type, result.type);
+        }
+    }
+
+    const std::string view_signature = view_only.sign(message, tools::wallet2::sign_with_view_key);
+    const auto view_result = full.verify(message, full.get_address(), view_signature);
+    EXPECT_TRUE(view_result.valid);
+    EXPECT_EQ(tools::wallet2::sign_with_view_key, view_result.type);
+    EXPECT_THROW(view_only.sign(message, tools::wallet2::sign_with_spend_key), std::runtime_error);
+    EXPECT_THROW(view_only.sign(message, tools::wallet2::sign_with_spend_key, subaddress), std::runtime_error);
+    EXPECT_THROW(view_only.sign(message, tools::wallet2::sign_with_view_key, subaddress), std::runtime_error);
+}
+
+// Ombre's own test: Monero's fix, in its pull request #11708, came without one. Signing without RingCT ends the program if
+// a member of the ring is no public key, so the wallet has to find that before it signs what somebody hands it.
+TEST(wallet_sign, refuses_unsigned_transactions_with_an_invalid_ring_member)
+{
+    const epee::wipeable_string password("test-password");
+    tools::wallet2 wallet(cryptonote::MAINNET, 1, true);
+    wallet.generate("", password);
+    const cryptonote::account_public_address address = wallet.get_address();
+
+    crypto::public_key real, decoy, invalid;
+    crypto::secret_key secret;
+    crypto::generate_keys(real, secret);
+    crypto::generate_keys(decoy, secret);
+    memset(invalid.data, 0xff, sizeof(invalid.data));
+    ASSERT_FALSE(crypto::check_key(invalid));
+
+    cryptonote::tx_source_entry source{};
+    source.amount = 5;
+    source.push_output(0, real, source.amount);
+    source.push_output(1, decoy, source.amount);
+    tools::wallet2::tx_construction_data tx{};
+    tx.sources.push_back(source);
+    tx.splitted_dsts.emplace_back(source.amount, address, false);
+    ASSERT_FALSE(tx.use_rct);
+
+    const auto check = [&] {
+        tools::wallet::sanity_check_unsigned_tx_set({tx}, wallet.get_account().get_keys(),
+            {{address.m_spend_public_key, {0, 0}}});
+    };
+    EXPECT_NO_THROW(check());
+    tx.sources[0].outputs[1].second.dest = rct::pk2rct(invalid);
+    EXPECT_THROW(check(), std::runtime_error);
 }

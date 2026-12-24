@@ -13009,7 +13009,10 @@ std::string wallet2::get_spend_proof(const crypto::hash &txid, const std::string
     // copy pubkey pointers
     std::vector<const crypto::public_key *> p_output_keys;
     for (const COMMAND_RPC_GET_OUTPUTS_BIN::outkey &out : res.outs)
+    {
+      THROW_WALLET_EXCEPTION_IF(!crypto::check_key(out.key), error::wallet_internal_error, "Daemon returned invalid output public key");
       p_output_keys.push_back(&out.key);
+    }
 
     // figure out real output index and secret key
     size_t sec_index = -1;
@@ -13175,27 +13178,24 @@ void wallet2::check_tx_key_helper(const cryptonote::transaction &tx, const crypt
   received = 0;
 
   for (size_t n = 0; n < tx.vout.size(); ++n)
-  {
-    crypto::public_key output_public_key;
-    if (!get_output_public_key(tx.vout[n], output_public_key))
-      continue;
+    received += check_tx_key_helper_at(tx, derivation, additional_derivations, address, n);
+}
 
-    crypto::key_derivation found_derivation;
-    if (is_out_to_acc(address, output_public_key, derivation, additional_derivations, n, get_output_view_tag(tx.vout[n]), found_derivation))
-    {
-      uint64_t amount;
-      if (tx.version == 1 || tx.rct_signatures.type == rct::RCTTypeNull)
-      {
-        amount = tx.vout[n].amount;
-      }
-      else
-      {
-        rct::key mask;
-        amount = decodeRct(tx.rct_signatures, found_derivation, n, mask, hw::get_device("default"));
-      }
-      received += amount;
-    }
-  }
+uint64_t wallet2::check_tx_key_helper_at(const cryptonote::transaction &tx, const crypto::key_derivation &derivation, const std::vector<crypto::key_derivation> &additional_derivations, const cryptonote::account_public_address &address, size_t n) const
+{
+  crypto::public_key output_public_key;
+  if (!get_output_public_key(tx.vout[n], output_public_key))
+    return 0;
+
+  crypto::key_derivation found_derivation;
+  if (!is_out_to_acc(address, output_public_key, derivation, additional_derivations, n, get_output_view_tag(tx.vout[n]), found_derivation))
+    return 0;
+
+  if (tx.version == 1 || tx.rct_signatures.type == rct::RCTTypeNull)
+    return tx.vout[n].amount;
+
+  rct::key mask;
+  return decodeRct(tx.rct_signatures, found_derivation, n, mask, hw::get_device("default"));
 }
 
 void wallet2::check_tx_key_helper(const crypto::hash &txid, const crypto::key_derivation &derivation, const std::vector<crypto::key_derivation> &additional_derivations, const cryptonote::account_public_address &address, uint64_t &received, bool &in_pool, uint64_t &confirmations)
@@ -13327,6 +13327,11 @@ std::string wallet2::get_tx_proof(const crypto::hash &txid, const cryptonote::ac
     {
       THROW_WALLET_EXCEPTION_IF(!get_tx_key(txid, tx_key, additional_tx_keys), error::wallet_internal_error, "Tx secret key wasn't found in the wallet file.");
     }
+    else
+    {
+      THROW_WALLET_EXCEPTION_IF(spends_one_of_ours(tx) || get_tx_key_cached(txid, tx_key, additional_tx_keys), error::wallet_internal_error,
+        "InProofs are not allowed for transactions sent by this wallet.");
+    }
 
     return get_tx_proof(tx, tx_key, additional_tx_keys, address, is_subaddress, message);
 }
@@ -13405,33 +13410,42 @@ std::string wallet2::get_tx_proof(const cryptonote::transaction &tx, const crypt
     hwdev.scalarmultKey(aP, rct::pk2rct(tx_pub_key), rct::sk2rct(a));
     shared_secret[0] =  rct2pk(aP);
 
-    const auto has_received = [&](const crypto::public_key &candidate_shared_secret) {
+    const auto has_received = [&](const crypto::public_key &candidate_shared_secret, size_t begin, size_t end) {
       crypto::key_derivation derivation;
       THROW_WALLET_EXCEPTION_IF(!crypto::generate_key_derivation(candidate_shared_secret, rct::rct2sk(rct::I), derivation),
         error::wallet_internal_error, "Failed to generate key derivation");
-      uint64_t received{0};
-      check_tx_key_helper(tx, derivation, {}, address, received);
-      return received > 0;
+      for (size_t n = begin; n < end; ++n)
+      {
+        if (check_tx_key_helper_at(tx, derivation, {}, address, n) > 0)
+          return true;
+      }
+      return false;
     };
 
     size_t pk_index = 1;
-    if (find_tx_extra_field_by_type(tx_extra_fields, pub_key_field, pk_index) && !has_received(shared_secret[0]))
+    bool main_received = has_received(shared_secret[0], 0, tx.vout.size());
+    if (!main_received && find_tx_extra_field_by_type(tx_extra_fields, pub_key_field, pk_index))
     {
       do
       {
         const crypto::public_key candidate = crypto::pubkey_clear_torsion(pub_key_field.pub_key);
         hwdev.scalarmultKey(aP, rct::pk2rct(candidate), rct::sk2rct(a));
         const crypto::public_key candidate_shared_secret = rct::rct2pk(aP);
-        if (has_received(candidate_shared_secret))
+        if (has_received(candidate_shared_secret, 0, tx.vout.size()))
         {
           tx_pub_key = candidate;
           shared_secret[0] = candidate_shared_secret;
+          main_received = true;
           break;
         }
       } while (find_tx_extra_field_by_type(tx_extra_fields, pub_key_field, ++pk_index));
     }
 
-    if (is_subaddress)
+    if (!main_received)
+    {
+      shared_secret[0] = rct::rct2pk(rct::pkGen());
+    }
+    else if (is_subaddress)
     {
       hwdev.generate_tx_proof(prefix_hash, address.m_view_public_key, tx_pub_key, address.m_spend_public_key, shared_secret[0], a, sig[0]);
     }
@@ -13443,6 +13457,11 @@ std::string wallet2::get_tx_proof(const cryptonote::transaction &tx, const crypt
     {
       hwdev.scalarmultKey(aP,rct::pk2rct(additional_tx_pub_keys[i - 1]), rct::sk2rct(a));
       shared_secret[i] = rct2pk(aP);
+      if (i > tx.vout.size() || !has_received(shared_secret[i], i - 1, i))
+      {
+        shared_secret[i] = rct::rct2pk(rct::pkGen());
+        continue;
+      }
       if (is_subaddress)
       {
         hwdev.generate_tx_proof(prefix_hash, address.m_view_public_key, additional_tx_pub_keys[i - 1], address.m_spend_public_key, shared_secret[i], a, sig[i]);
@@ -13639,6 +13658,7 @@ bool wallet2::check_tx_proof(const cryptonote::transaction &tx, const cryptonote
 std::string wallet2::get_reserve_proof(const boost::optional<std::pair<uint32_t, uint64_t>> &account_minreserve, const std::string &message)
 {
   THROW_WALLET_EXCEPTION_IF(m_watch_only || m_multisig, error::wallet_internal_error, "Reserve proof can only be generated by a full wallet");
+  THROW_WALLET_EXCEPTION_IF(message.find('\0') != std::string::npos, error::wallet_internal_error, "Reserve proof message must not contain NUL bytes");
   THROW_WALLET_EXCEPTION_IF(balance_all(true) == 0, error::wallet_internal_error, "Zero balance");
   THROW_WALLET_EXCEPTION_IF(account_minreserve && balance(account_minreserve->first, true) < account_minreserve->second, error::wallet_internal_error,
     "Not enough balance in this account for the requested minimum reserve amount");
@@ -14197,6 +14217,15 @@ std::string wallet2::sign(const std::string &data, message_signature_type_t sign
     secret_key_to_public_key(skey, pkey);
     hash = get_message_hash(data,pkey_spend,pkey_view,mode);
   }
+
+  const cryptonote::account_public_address address = index.is_zero()
+      ? keys.m_account_address : get_subaddress(index);
+  const crypto::public_key &expected_key = signature_type == sign_with_spend_key
+      ? address.m_spend_public_key : address.m_view_public_key;
+  crypto::public_key derived_key;
+  CHECK_AND_ASSERT_THROW_MES(crypto::secret_key_to_public_key(skey, derived_key) && derived_key == expected_key,
+      "Wallet does not have the requested message signing key");
+
   crypto::generate_signature(hash, pkey, skey, signature);
   return std::string("SigV2") + tools::base58::encode(std::string((const char *)&signature, sizeof(signature)));
 }

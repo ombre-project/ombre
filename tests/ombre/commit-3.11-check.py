@@ -3,9 +3,10 @@
 # requires-python = ">=3.15"
 # dependencies = ["requests", "psutil", "monotonic", "pyzmq", "deepdiff"]
 # ///
-# Commit 3.11 check, version 2 (it keeps what the functional tests printed on both of their streams when it stops
-# them, where version 1 kept only standard output). Needs Python 3.15 or newer, and for the tests it runs, the
-# packages above in the same environment (the functional tests import them).
+# Commit 3.11 check, version 3 (version 2 keeps what the functional tests printed on both of their streams when it
+# stops them, where version 1 kept only standard output; version 3 knows the two files that commit 3.18 changed). Needs
+# Python 3.15 or newer, and for the tests it runs, the packages above in the same environment (the functional tests
+# import them).
 # Commit 3.11 fits upstream's functional tests (tests/functional_tests: Python scripts that drive daemons and
 # wallets over RPC, started by functional_tests_rpc.py) to Ombre. The 18 changed files are upstream's with:
 #   - the launcher starting ombred and ombre-wallet-rpc;
@@ -19,15 +20,17 @@
 #   - OpenAlias: no domain publishes an Ombre address (oa1:omb) yet, so the address book takes the address
 #     itself, and validate_address checks that Monero's record (oa1:xmr) gives no address.
 # The check rebuilds the 18 files from upstream's (read from git by their blob ids) with these rules and compares
-# them with the files here. Then it runs four of the tests with functional_tests_rpc.py, against
-# build/release/bin, in a temporary folder: blockchain, uri, validate_address and address_book.
+# them with the files here. Two of them have later changes of upstream's as well, since commit 3.18. That version of
+# upstream's is not in this repository, so the check knows these two by their own blob ids. Then it runs four of the
+# tests with functional_tests_rpc.py, against build/release/bin, in a temporary folder: blockchain, uri,
+# validate_address and address_book.
 # Run from the source folder:
 #   python3.15 tests/ombre/commit-3.11-check.py build/release/bin
 # --build FOLDER is the test build folder that holds make_test_signature and cpu_power_test (build/tests).
 import sys
 if sys.version_info < (3, 15):
     sys.exit(f"This script needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
-import argparse, importlib.util, os, re, shutil, socket, subprocess, tempfile, time
+import argparse, hashlib, importlib.util, os, re, shutil, socket, subprocess, tempfile, time
 
 p = argparse.ArgumentParser()
 p.add_argument("bin", nargs="?", default="build/release/bin", help="release programs")
@@ -60,6 +63,11 @@ UPSTREAM_BLOB = {
     "wallet.py": "1cbe4ee68fb485702fbbe2eae92f7d8081a44885",
 }
 CONFIG_BLOB = "82891b9de052b8984a829e7dbd0baeb1ab117392"
+# Ombre's files with upstream's later changes, by the same rules: its pull requests #11655 and #11675 (commit 3.18)
+LATER = {
+    "proofs.py": "e8c59265b8f4ee03d021fd6582593a1b8b95b5d4",
+    "sign_message.py": "05949d78849dbf310cc79758733b7ed92d207151",
+}
 PACKAGES = {"requests": "requests", "psutil": "psutil", "monotonic": "monotonic", "zmq": "pyzmq",
             "deepdiff": "deepdiff"}                                    # module: the package that has it
 HELPERS = ("make_test_signature", "cpu_power_test")
@@ -435,7 +443,9 @@ try:
     differ, lines = [], 0
     for name, old in upstream.items():
         want, have = rules.apply(name, old), open(D + name).read()
-        if have != want:
+        data = have.encode()
+        own = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()      # as git counts it
+        if own != LATER[name] if name in LATER else have != want:
             differ.append(name)
         lines += changed_lines(old, have)
     kinds = {}
@@ -456,7 +466,8 @@ try:
           ", ".join(f"{n} {k}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])) + " (distinct addresses)")
     check(f"source: the {len(upstream)} files are upstream's with exactly these changes: Ombre's addresses and "
           "values, the programs ombred and ombre-wallet-rpc, the URI scheme ombre:, amounts in coins at 9 "
-          "decimals, and the two OpenAlias checks; nothing else changed", not differ,
+          "decimals, the two OpenAlias checks, and upstream's later changes to "
+          f"{' and '.join(LATER)}; nothing else changed", not differ,
           f"differ from the rules: {', '.join(differ)}" if differ else
           f"{lines} lines changed in {len(upstream)} files")
 
