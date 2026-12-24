@@ -140,6 +140,7 @@ try:
 
     # 2. Removed and renamed files
     left = subprocess.run(["git", "ls-files", "--", *REMOVED], capture_output=True, text=True, check=True).stdout.split()
+    left = [path for path in left if not path.startswith(".github/")]  # Ombre's own workflows may be there
     tr = subprocess.run(["git", "ls-files", "translations"], capture_output=True, text=True, check=True).stdout.split()
     new_files = [f for f in ("utils/systemd/ombred.service", "utils/conf/ombred.conf") if os.path.isfile(f)]
     check("Monero-only files are gone; translations/ keeps only its build files; ombred unit and config exist",

@@ -3,7 +3,7 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Ombre test runner, version 19. Standard library only.
+# Ombre test runner, version 20. Standard library only.
 # Version 2 added the commit 3.1 check, and runs a check once more, 60 s later, when it failed with "no RPC
 # answer on port ...": the check before it may still have held the port.
 # Version 3 adds the commit 3.2 check, and gives the checks an empty home folder in build/test-home/checks and
@@ -18,8 +18,8 @@
 # functional mode does, when this Python lacks the packages that the 3.11 check needs. Version 15 moves into
 # tests/ombre/ with the checks, which were kept outside the repository until then, and adds the commit 3.12c
 # check. Version 16 adds the commit 3.13 check, and has the unit mode stop before it starts when test_notifier,
-# the program that the unit test notify.works starts, is not built. Versions 17 to 19 add the checks of commits
-# 3.14 to 3.16.
+# the program that the unit test notify.works starts, is not built. Versions 17 to 20 add the checks of commits
+# 3.14 to 3.17.
 #
 # Runs Ombre's test programs from the source folder. Before every test it prints one start line,
 #     === HH:MM:SS <relative path> <test name> ===        (at most 100 characters)
@@ -39,7 +39,7 @@
 #   ctest     the small CTest suites: hash, crypto, difficulty, block_weight, wallet-crypto-bench
 #   core      build/tests/tests/core_tests/core_tests, one process per test; it leaves out
 #             gen_block_invalid_binary_format unless --skip says otherwise (--skip '' runs it)
-#   checks    the regression checks in tests/ombre/ (3.16 to 3.1 and Phase 2), against build/release/bin;
+#   checks    the regression checks in tests/ombre/ (3.17 to 3.1 and Phase 2), against build/release/bin;
 #             the 3.11 check needs the same Python packages as the functional mode
 #   functional  upstream's Python RPC tests in tests/functional_tests: check_missing_rpc_methods.py, then
 #             functional_tests_rpc.py, which starts 4 daemons and 6 wallets of build/release/bin on fixed
@@ -70,13 +70,13 @@ UNIT_HELPER = "test_notifier"                       # notify.works starts it fro
 CORE_SKIP = "gen_block_invalid_binary_format"      # mines blocks for 30 minutes to 3 hours (upstream's note)
 CTEST_LEAVE_OUT = "unit_tests|core_tests|functional|check_missing"   # run by other modes, or not ready
 CHECKS_FOLDER = "tests/ombre"                       # the checks, beside this runner
-CHECKS = ("commit-3.16-check.py", "commit-3.15-check.py", "commit-3.14-check.py", "commit-3.13-check.py",
-          "commit-3.12c-check.py", "commit-3.12b-check.py", "commit-3.12a-check.py", "commit-3.11-check.py",
-          "commit-3.10-check.py", "commit-3.9-check.py", "commit-3.8-check.py", "commit-3.7-check.py",
-          "commit-3.6-check.py", "commit-3.5-check.py", "commit-3.4-check.py", "commit-3.3-check.py",
-          "commit-3.2-check.py", "commit-3.1-check.py", "commit-2.5c-check.py", "commit-2.5b-check.py",
-          "commit-2.5a-check.py", "commit-2.4-check.py", "commit-2.3b-check.py", "commit-2.3a-check.py",
-          "commit-2.4-dns-probe.py")
+CHECKS = ("commit-3.17-check.py", "commit-3.16-check.py", "commit-3.15-check.py", "commit-3.14-check.py",
+          "commit-3.13-check.py", "commit-3.12c-check.py", "commit-3.12b-check.py", "commit-3.12a-check.py",
+          "commit-3.11-check.py", "commit-3.10-check.py", "commit-3.9-check.py", "commit-3.8-check.py",
+          "commit-3.7-check.py", "commit-3.6-check.py", "commit-3.5-check.py", "commit-3.4-check.py",
+          "commit-3.3-check.py", "commit-3.2-check.py", "commit-3.1-check.py", "commit-2.5c-check.py",
+          "commit-2.5b-check.py", "commit-2.5a-check.py", "commit-2.4-check.py", "commit-2.3b-check.py",
+          "commit-2.3a-check.py", "commit-2.4-dns-probe.py")
 STDBUF = ["stdbuf", "-oL", "-eL"] if shutil.which("stdbuf") else []   # line-buffered output from C++ programs
 PASSED = ("PASS", "SKIP")
 
