@@ -101,6 +101,31 @@ TEST_F(signal_handler, runs_until_ignore)
   EXPECT_EQ(both, got);
 }
 
+// Sends a signal whenever it is copied, and install() copies a handler to the place where it is kept
+struct sends_when_copied
+{
+  explicit sends_when_copied(std::vector<int> &got): m_got(got) {}
+  sends_when_copied(const sends_when_copied &other): m_got(other.m_got) { raise(SIGTERM); }
+  sends_when_copied(sends_when_copied &&) = default;
+  void operator()(int type) const { m_got.push_back(type); }
+
+  std::vector<int> &m_got;
+};
+
+TEST_F(signal_handler, gets_a_signal_that_comes_during_install)
+{
+  std::vector<int> first, second;
+  first.reserve(4);
+  second.reserve(4);
+  const std::vector<int> once{SIGTERM};
+  ASSERT_TRUE(tools::signal_handler::install(sends_when_copied(first)));
+  EXPECT_EQ(once, first);
+  // ombre-wallet-rpc installs three, one after the other
+  ASSERT_TRUE(tools::signal_handler::install(sends_when_copied(second)));
+  EXPECT_EQ(once, first);
+  EXPECT_EQ(once, second);
+}
+
 TEST_F(signal_handler, one_signal_does_not_interrupt_the_other)
 {
   int inside = 0, deepest = 0, calls = 0;

@@ -175,12 +175,13 @@ namespace tools
     static bool install(T t)
     {
 #if defined(WIN32)
-      bool r = TRUE == ::SetConsoleCtrlHandler(&win_handler, TRUE);
-      if (r)
       {
+        /* SetConsoleCtrlHandler comes after this lock: it may need a lock that is held while win_handler runs */
+        boost::unique_lock<boost::mutex> lock(m_mutex);
         m_handler = t;
+        m_ignoring = false;
       }
-      return r;
+      return TRUE == ::SetConsoleCtrlHandler(&win_handler, TRUE);
 #else
       static struct sigaction sa;
       memset(&sa, 0, sizeof(struct sigaction));
@@ -190,13 +191,17 @@ namespace tools
       sigemptyset(&sa.sa_mask);
       sigaddset(&sa.sa_mask, SIGINT);
       sigaddset(&sa.sa_mask, SIGTERM);
+      /* So does one that comes now, until the handler is in its place */
+      sigset_t before;
+      pthread_sigmask(SIG_BLOCK, &sa.sa_mask, &before);
       m_thread = pthread_self();
+      m_handler = t;
       /* Only blocks SIGINT, SIGTERM and SIGPIPE */
       sigaction(SIGINT, &sa, NULL);
       sa.sa_flags = SA_RESTART; /* as with signal() */
       sigaction(SIGTERM, &sa, NULL);
       signal(SIGPIPE, SIG_IGN);
-      m_handler = t;
+      pthread_sigmask(SIG_SETMASK, &before, NULL);
       return true;
 #endif
     }
@@ -210,7 +215,7 @@ namespace tools
     {
 #if defined(WIN32)
       boost::unique_lock<boost::mutex> lock(m_mutex);
-      m_handler = [](int) {};
+      m_ignoring = true;
 #else
       signal(SIGINT, SIG_IGN);
       signal(SIGTERM, SIG_IGN);
@@ -225,7 +230,8 @@ namespace tools
       if (CTRL_C_EVENT == type || CTRL_BREAK_EVENT == type)
       {
         boost::unique_lock<boost::mutex> lock(m_mutex);
-        m_handler(type);
+        if (!m_ignoring)
+          m_handler(type);
       }
       else
       {
@@ -235,7 +241,10 @@ namespace tools
       return TRUE;
     }
 
-    static boost::mutex m_mutex;
+    /*! \brief never destroyed: Windows calls win_handler in a thread of its own, also while the program ends */
+    static boost::mutex &m_mutex;
+    /*! \brief whether ignore() was called; under m_mutex */
+    static bool m_ignoring;
 #else
     /*! \brief handler for NIX */
     static void posix_handler(int type)

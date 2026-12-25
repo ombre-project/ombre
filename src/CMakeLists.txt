@@ -68,6 +68,12 @@ function (monero_add_executable name)
 
   add_executable("${name}"
     ${ARGN})
+  if (WIN32)
+    # The code takes options and file names for UTF-8. With this manifest Windows (10 from version 1903 on) passes them so.
+    target_sources("${name}"
+      PRIVATE
+        "${monero_SOURCE_DIR}/src/common/utf-8.rc")
+  endif()
   target_link_libraries("${name}"
     PRIVATE
       ${EXTRA_LIBRARIES})

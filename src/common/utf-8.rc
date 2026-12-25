@@ -1,0 +1,2 @@
+// 24 is RT_MANIFEST; 1 is where Windows looks for the manifest of a program
+1 24 "utf-8.manifest"

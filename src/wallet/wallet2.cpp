@@ -4989,6 +4989,8 @@ boost::optional<wallet2::keys_file_data> wallet2::get_keys_file_data(const crypt
 //----------------------------------------------------------------------------------------------------
 void wallet2::setup_keys(const epee::wipeable_string &password)
 {
+  get_ringdb_key();
+
   crypto::chacha_key key;
   crypto::generate_chacha_key(password.data(), password.size(), key, m_kdf_rounds);
 
@@ -5000,8 +5002,6 @@ void wallet2::setup_keys(const epee::wipeable_string &password)
   }
 
   m_cache_key = derive_cache_key(key, config::HASH_KEY_WALLET_CACHE);
-
-  get_ringdb_key();
 }
 //----------------------------------------------------------------------------------------------------
 void validate_background_cache_password_usage(const tools::wallet2::BackgroundSyncType background_sync_type, const boost::optional<epee::wipeable_string> &background_cache_password, const bool multisig, const bool watch_only, const bool key_on_device)

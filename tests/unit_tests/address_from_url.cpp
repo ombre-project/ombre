@@ -67,6 +67,12 @@ TEST(AddressFromTXT, Success)
   res = tools::dns_utils::address_from_txt_record(txtr3);
 
   EXPECT_STREQ(addr.c_str(), res.c_str());
+
+  // an integrated address: the same one with the payment id 0123456789abcdef
+  const std::string integrated = "2PxgPbZaUhbJ8QgRfFWTzmJ8QgRfFWTzmJ8QgRfFWTzmJCAof7pyUai3Q68xyoie3ASK9sBTXNue95yhG7PE7RLs6gtNX2ZV3ecTy51xjy";
+  ASSERT_EQ(106, integrated.size());
+  res = tools::dns_utils::address_from_txt_record("oa1:omb recipient_address=" + integrated + ";");
+  EXPECT_STREQ(integrated.c_str(), res.c_str());
 }
 
 TEST(AddressFromTXT, Failure)
@@ -84,6 +90,24 @@ TEST(AddressFromTXT, Failure)
 
   std::string xmr_txtr = "oa1:xmr recipient_address=2EG1Nnk5sS5J8QgRfFWTzmJ8QgRfFWTzmJ8QgRfFWTzmJCAof7pyUai3Q68xyoie3ASK9sBTXNue95yhG7PE7RLs4szKX9z;";
   res = tools::dns_utils::address_from_txt_record(xmr_txtr);
+  ASSERT_STREQ("", res.c_str());
+
+  // right length, but contains terminal escape sequences
+  std::string payload = "\x1b[1A\r\x1b[2KFor URL: x, DNSSEC validation passed\n Ombre Address = ";
+  payload.resize(95, '4');
+  ASSERT_EQ(95, payload.size());
+  res = tools::dns_utils::address_from_txt_record("oa1:omb recipient_address=" + payload + ";");
+  ASSERT_STREQ("", res.c_str());
+
+  // right length, non-base58 char
+  std::string addr = "2EG1Nnk5sS5J8QgRfFWTzmJ8QgRfFWTzmJ8QgRfFWTzmJCAof7pyUai3Q68xyoie3ASK9sBTXNue95yhG7PE7RLs4szKX9z";
+  addr[10] = '0';
+  res = tools::dns_utils::address_from_txt_record("oa1:omb recipient_address=" + addr + ";");
+  ASSERT_STREQ("", res.c_str());
+
+  // right length, base58, but one character is another one
+  addr[10] = 'J';
+  res = tools::dns_utils::address_from_txt_record("oa1:omb recipient_address=" + addr + ";");
   ASSERT_STREQ("", res.c_str());
 }
 

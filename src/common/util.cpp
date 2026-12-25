@@ -135,7 +135,8 @@ namespace tools
 
   std::function<void(int)> signal_handler::m_handler;
 #if defined(WIN32)
-  boost::mutex signal_handler::m_mutex;
+  boost::mutex &signal_handler::m_mutex = *new boost::mutex;
+  bool signal_handler::m_ignoring = false;
 #else
   pthread_t signal_handler::m_thread;
 #endif
