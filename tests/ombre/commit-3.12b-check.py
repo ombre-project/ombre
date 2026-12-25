@@ -3,8 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.12b check, version 3 (later commits change wallet2.cpp and the unit tests' CMake file too, so part 1 looks
-# there for 3.12b's changes only). Standard library only; needs Python 3.15 or newer.
+# Commit 3.12b check, version 4 (it waits until ombred can put the payments into a block; since version 3, part 1 looks
+# for 3.12b's changes only, because later commits change wallet2.cpp and the unit tests' CMake file too). Standard
+# library only; needs Python 3.15 or newer.
 # Block 1 pays each claim to legacy Ombre's own keys, so a legacy wallet (1.x) owns its claim in Ombre. Commit 3.12b
 # adds utils/ombre/legacy.py, which turns a legacy seed into the keys and the Ombre address of its claim, and a legacy
 # address into its Ombre address. It also makes Ombre's wallet refuse legacy Ombre's wallet files: upstream's code
@@ -244,6 +245,14 @@ def wait_rpc(proc, port, method, secs=180):
             time.sleep(1)
     raise RuntimeError(f"no RPC answer on port {port} within {secs} s")
 
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while not all(tx["relayed"] for tx in post(RPC, "get_transaction_pool", {}).get("transactions", [])):
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
+
 def start(cmd, log):
     with open(log, "w") as f:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, env=ENV)
@@ -460,6 +469,7 @@ try:
         sweep = rpc(WALLET_RPC, "sweep_all", {"address": receiver, "account_index": 0})
         sweeps[name] = sweep.get("tx_hash_list", [])
         rpc(WALLET_RPC, "close_wallet")
+    wait_for_pool()
     rpc(RPC, "generateblocks", {"amount_of_blocks": 1, "wallet_address": receiver})
     mined = set(rpc(RPC, "get_block", {"height": height}).get("tx_hashes", []))
     sent = {h for hashes in sweeps.values() for h in hashes}

@@ -3,7 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.18 check. Standard library only; needs Python 3.15 or newer.
+# Commit 3.18 check, version 2 (it waits until ombred can put the payments into a block). Standard library only; needs
+# Python 3.15 or newer.
 # Commit 3.18 brings six fixes from Monero's master to Ombre's wallets, for proofs, signatures and keys. Monero's 0.18
 # releases up to v0.18.5.5 do not have them:
 #   - pull request #11565, by selsta: a proof of a payment that came in (InProof) held the wallet's shared secret for
@@ -125,6 +126,15 @@ def wait_rpc(proc, port, method, secs=180):
         except Exception:
             time.sleep(1)
     raise RuntimeError(f"no RPC answer on port {port} within {secs} s")
+
+
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while not all(tx["relayed"] for tx in post(RPC, "/get_transaction_pool", {}).get("transactions", [])):
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
 
 
 def start(cmd, log):
@@ -285,6 +295,7 @@ try:
         return rpc(PAYER, "transfer", destinations=orders)["tx_hash"]
 
     both, plain, own = pay((sub, 2), (away, 3)), pay((away, 1)), pay((aside, 1))
+    wait_for_pool()
     rpc(RPC, "generateblocks", amount_of_blocks=1, wallet_address=home)
     for port in (PAYER, PAID):
         rpc(port, "refresh")

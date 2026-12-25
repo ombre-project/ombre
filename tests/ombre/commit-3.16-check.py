@@ -3,7 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.16 check. Standard library only; needs Python 3.15 or newer.
+# Commit 3.16 check, version 2 (it waits until ombred can put the first payment into a block). Standard library only;
+# needs Python 3.15 or newer.
 # Commit 3.16 brings four wallet fixes by woodser to Ombre. Monero's 0.18 releases up to v0.18.5.5 do not have them;
 # its master has the first three, by pull requests #11428, #11381 and #11603, and the fourth is proposed as #11665:
 #   - the reader of old wallet caches (and of the peer list) checks the length that a file gives for its signature
@@ -134,6 +135,14 @@ def wait_rpc(proc, port, method, secs=180):
         except Exception:
             time.sleep(1)
     raise RuntimeError(f"no RPC answer on port {port} within {secs} s")
+
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while not all(tx["relayed"] for tx in post(RPC, "get_transaction_pool", {}).get("transactions", [])):
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
 
 def start(cmd, log):
     with open(log, "w") as f:
@@ -289,6 +298,7 @@ try:
     rpc(RPC, "generateblocks", {"amount_of_blocks": 100, "wallet_address": receiver})
     rpc(WALLET_1, "refresh")
     tx = rpc(WALLET_1, "transfer", {"destinations": [{"address": receiver, "amount": SEND}]})
+    wait_for_pool()
     rpc(RPC, "generateblocks", {"amount_of_blocks": 1, "wallet_address": receiver})
     rpc(WALLET_1, "refresh")
     images = rpc(WALLET_1, "export_key_images", {"all": True})["signed_key_images"]

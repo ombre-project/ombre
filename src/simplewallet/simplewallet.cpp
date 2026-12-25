@@ -10791,6 +10791,7 @@ int main(int argc, char* argv[])
     });
     w.run();
 
+    tools::signal_handler::ignore(); // the handler above uses w, which ends soon
     w.deinit();
   }
   return 0;

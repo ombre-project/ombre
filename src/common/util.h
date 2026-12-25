@@ -43,6 +43,8 @@
 #ifdef _WIN32
 #include "windows.h"
 #include "misc_log_ex.h"
+#else
+#include <pthread.h>
 #endif
 
 #include "crypto/hash.h"
@@ -161,6 +163,9 @@ namespace tools
   bool on_startup();
 
   /*! \brief Defines a signal handler for win32 and *nix
+   *
+   *  On *nix the handler runs in the thread that has installed it, and for one
+   *  signal after the other.
    */
   class signal_handler
   {
@@ -181,12 +186,34 @@ namespace tools
       memset(&sa, 0, sizeof(struct sigaction));
       sa.sa_handler = posix_handler;
       sa.sa_flags = 0;
+      /* While the handler runs, the next signal waits */
+      sigemptyset(&sa.sa_mask);
+      sigaddset(&sa.sa_mask, SIGINT);
+      sigaddset(&sa.sa_mask, SIGTERM);
+      m_thread = pthread_self();
       /* Only blocks SIGINT, SIGTERM and SIGPIPE */
       sigaction(SIGINT, &sa, NULL);
-      signal(SIGTERM, posix_handler);
+      sa.sa_flags = SA_RESTART; /* as with signal() */
+      sigaction(SIGTERM, &sa, NULL);
       signal(SIGPIPE, SIG_IGN);
       m_handler = t;
       return true;
+#endif
+    }
+
+    /*! \brief from now on SIGINT and SIGTERM do nothing
+     *
+     *  For a program that ends already, before what its handler uses is gone.
+     *  To be called in the thread that has installed the handler.
+     */
+    static void ignore()
+    {
+#if defined(WIN32)
+      boost::unique_lock<boost::mutex> lock(m_mutex);
+      m_handler = [](int) {};
+#else
+      signal(SIGINT, SIG_IGN);
+      signal(SIGTERM, SIG_IGN);
 #endif
     }
 
@@ -197,7 +224,8 @@ namespace tools
     {
       if (CTRL_C_EVENT == type || CTRL_BREAK_EVENT == type)
       {
-        handle_signal(type);
+        boost::unique_lock<boost::mutex> lock(m_mutex);
+        m_handler(type);
       }
       else
       {
@@ -206,21 +234,22 @@ namespace tools
       }
       return TRUE;
     }
+
+    static boost::mutex m_mutex;
 #else
     /*! \brief handler for NIX */
     static void posix_handler(int type)
     {
-      handle_signal(type);
+      /* The handler may wait for another thread to end, so that one only passes the signal on */
+      if (pthread_equal(pthread_self(), m_thread))
+        m_handler(type);
+      else
+        pthread_kill(m_thread, type);
     }
-#endif
 
-    /*! \brief calles m_handler */
-    static void handle_signal(int type)
-    {
-      static boost::mutex m_mutex;
-      boost::unique_lock<boost::mutex> lock(m_mutex);
-      m_handler(type);
-    }
+    /*! \brief the thread that has installed the handler */
+    static pthread_t m_thread;
+#endif
 
     /*! \brief where the installed handler is stored */
     static std::function<void(int)> m_handler;

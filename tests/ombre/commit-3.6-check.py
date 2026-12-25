@@ -3,13 +3,14 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.6 check, version 2 (when it stops unit_tests for running too long, it keeps what unit_tests printed on both
-# of its streams, where version 1 kept only standard output). Standard library only; needs Python 3.15 or newer.
+# Commit 3.6 check, version 3 (uri.cpp says how many tests it has, because commit 3.19 adds three to its 31; since
+# version 2, when it stops unit_tests for running too long, it keeps what unit_tests printed on both of its streams).
+# Standard library only; needs Python 3.15 or newer.
 # Commit 3.6 fits two upstream unit tests to Ombre's testnet:
 #   uri.cpp       the wallet reads only ombre: URIs, so every test URI says ombre: instead of monero:, and the test
 #                 addresses carry upstream's keys (and payment id) with Ombre's testnet prefixes, 85 and 86 for the
 #                 integrated address. bad_scheme also refuses monero: with a good Ombre address. Before 3.6, 14 of the
-#                 31 tests failed, and 13 refusals passed only because the scheme was wrong.
+#                 31 tests of that time failed, and 13 refusals passed only because the scheme was wrong.
 #   multisig.cpp  the five test wallets' addresses carry upstream's keys with Ombre's testnet prefix 85.
 # The check decodes every test address with its own base58 and Keccak-256, checks its checksum and prefix, and
 # compares the keys it carries with those in upstream's addresses. Then it runs the tests with the unit_tests
@@ -188,7 +189,9 @@ try:
         os.makedirs(f"{TMP}/home")
         os.makedirs(f"{TMP}/data")
         rc, n, failed = run("uri.*")
-        check("uri: all 31 tests pass; before 3.6, 14 failed", rc == 0 and n == 31 and not failed,
+        total = len(re.findall(r"^TEST\(uri, ", uri, re.M))
+        check(f"uri: all {total} tests pass; before 3.6, 14 of the first 31 failed",
+              rc == 0 and n == total and total >= 31 and not failed,
               f"exit {rc}, {n} passed" + (f", failed {failed}" if failed else ""))
         rc, n, failed = run("multisig.*")
         check("multisig: all 7 tests pass; before 3.6, the 6 make_ tests failed", rc == 0 and n == 7 and not failed,

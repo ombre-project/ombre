@@ -26,6 +26,17 @@
 // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <thread>
+#include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 #include "gtest/gtest.h"
 
 #include "common/util.h"
@@ -48,3 +59,102 @@ TEST(LocalAddress, valid_domain) { ASSERT_FALSE(tools::is_local_address("getmone
 TEST(LocalAddress, local_prefix) { ASSERT_FALSE(tools::is_local_address("localhost.com")); }
 TEST(LocalAddress, invalid) { ASSERT_FALSE(tools::is_local_address("test")); }
 TEST(LocalAddress, empty) { ASSERT_FALSE(tools::is_local_address("")); }
+
+#ifndef _WIN32
+// install() and ignore() change what the two signals do to the whole program: the later tests get that back as it was.
+class signal_handler : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    sigaction(SIGINT, nullptr, &m_int);
+    sigaction(SIGTERM, nullptr, &m_term);
+    sigaction(SIGPIPE, nullptr, &m_pipe);
+    alarm(60); // what goes wrong here waits for ever
+  }
+
+  void TearDown() override
+  {
+    alarm(0);
+    tools::signal_handler::ignore(); // the handler uses what has gone with the test
+    sigaction(SIGINT, &m_int, nullptr);
+    sigaction(SIGTERM, &m_term, nullptr);
+    sigaction(SIGPIPE, &m_pipe, nullptr);
+  }
+
+private:
+  struct sigaction m_int, m_term, m_pipe;
+};
+
+TEST_F(signal_handler, runs_until_ignore)
+{
+  std::vector<int> got;
+  got.reserve(4);
+  ASSERT_TRUE(tools::signal_handler::install([&got](int type) { got.push_back(type); }));
+  ASSERT_EQ(0, raise(SIGTERM));
+  ASSERT_EQ(0, raise(SIGINT));
+  const std::vector<int> both{SIGTERM, SIGINT};
+  EXPECT_EQ(both, got);
+  tools::signal_handler::ignore();
+  ASSERT_EQ(0, raise(SIGTERM));
+  ASSERT_EQ(0, raise(SIGINT));
+  EXPECT_EQ(both, got);
+}
+
+TEST_F(signal_handler, one_signal_does_not_interrupt_the_other)
+{
+  int inside = 0, deepest = 0, calls = 0;
+  ASSERT_TRUE(tools::signal_handler::install([&](int type) {
+    ++calls;
+    deepest = std::max(deepest, ++inside);
+    if (type == SIGINT)
+      raise(SIGTERM); // comes when this handler has ended
+    --inside;
+  }));
+  ASSERT_EQ(0, raise(SIGINT));
+  EXPECT_EQ(2, calls);
+  EXPECT_EQ(1, deepest);
+}
+
+TEST_F(signal_handler, runs_in_the_thread_that_installed_it)
+{
+  const std::thread::id here = std::this_thread::get_id();
+  std::atomic<int> calls(0), elsewhere(0);
+  ASSERT_TRUE(tools::signal_handler::install([&](int) {
+    ++calls;
+    if (std::this_thread::get_id() != here)
+      ++elsewhere;
+  }));
+  std::thread other([] {
+    raise(SIGTERM);
+    raise(SIGINT);
+  });
+  other.join();
+  for (int i = 0; i < 10000 && calls < 2; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  EXPECT_EQ(2, calls);
+  EXPECT_EQ(0, elsewhere);
+}
+
+TEST_F(signal_handler, may_wait_for_a_thread_that_gets_the_next_signal)
+{
+  // as in ombre-wallet-cli, where it waits for the thread that reads the console
+  std::atomic<bool> running(false);
+  std::thread reader([&running] {
+    while (!running)
+      std::this_thread::yield();
+    raise(SIGTERM);
+  });
+  std::vector<int> got;
+  got.reserve(4);
+  ASSERT_TRUE(tools::signal_handler::install([&](int type) {
+    got.push_back(type);
+    running = true;
+    if (reader.joinable())
+      reader.join();
+  }));
+  ASSERT_EQ(0, raise(SIGINT));
+  const std::vector<int> both{SIGINT, SIGTERM};
+  EXPECT_EQ(both, got);
+}
+#endif

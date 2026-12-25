@@ -89,6 +89,27 @@ TEST(uri, good_address)
   ASSERT_EQ(address, TEST_ADDRESS);
 }
 
+TEST(uri, resets_outputs)
+{
+  std::string address = "old address";
+  std::string payment_id = "old payment id";
+  std::string recipient_name = "old recipient name";
+  std::string description = "old description";
+  std::string error = "old error";
+  uint64_t amount = 1;
+  std::vector<std::string> unknown_parameters{"old=parameter"};
+  tools::wallet2 w(cryptonote::TESTNET);
+
+  ASSERT_TRUE(w.parse_uri("ombre:" TEST_ADDRESS, address, payment_id, amount, description, recipient_name, unknown_parameters, error));
+  EXPECT_EQ(address, TEST_ADDRESS);
+  EXPECT_EQ(amount, 0);
+  EXPECT_TRUE(payment_id.empty());
+  EXPECT_TRUE(description.empty());
+  EXPECT_TRUE(recipient_name.empty());
+  EXPECT_TRUE(unknown_parameters.empty());
+  EXPECT_TRUE(error.empty());
+}
+
 TEST(uri, good_integrated_address)
 {
   PARSE_URI("ombre:" TEST_INTEGRATED_ADDRESS, true);
@@ -220,3 +241,39 @@ TEST(uri, url_encoded_once)
   ASSERT_EQ(description, "foo 20");
 }
 
+TEST(uri, make_uri_encodes_equals)
+{
+  tools::wallet2 w(cryptonote::TESTNET);
+  std::string error;
+  const std::string uri = w.make_uri(TEST_ADDRESS, "", 0, "key=value", "name=value", error);
+
+  ASSERT_TRUE(error.empty());
+  ASSERT_EQ(uri, "ombre:" TEST_ADDRESS"?recipient_name=name%3Dvalue&tx_description=key%3Dvalue");
+
+  std::string address, payment_id, recipient_name, description;
+  uint64_t amount;
+  std::vector<std::string> unknown_parameters;
+  ASSERT_TRUE(w.parse_uri(uri, address, payment_id, amount, description, recipient_name, unknown_parameters, error));
+  EXPECT_EQ(recipient_name, "name=value");
+  EXPECT_EQ(description, "key=value");
+}
+
+TEST(uri, every_character_comes_back)
+{
+  std::string all;
+  for (int c = 0; c < 256; ++c)
+    all += (char)c;
+  tools::wallet2 w(cryptonote::TESTNET);
+  std::string error;
+  const std::string uri = w.make_uri(TEST_ADDRESS, "", 1, all, "name " + all, error);
+  ASSERT_TRUE(error.empty());
+
+  std::string address, payment_id, recipient_name, description;
+  uint64_t amount;
+  std::vector<std::string> unknown_parameters;
+  ASSERT_TRUE(w.parse_uri(uri, address, payment_id, amount, description, recipient_name, unknown_parameters, error));
+  EXPECT_EQ(amount, 1);
+  EXPECT_EQ(description, all);
+  EXPECT_EQ(recipient_name, "name " + all);
+  EXPECT_TRUE(unknown_parameters.empty());
+}

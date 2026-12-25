@@ -4908,6 +4908,10 @@ public:
   bool run()
   {
     std::unique_ptr<tools::wallet2> wal;
+    // what the handlers below use goes when this function has ended
+    epee::misc_utils::auto_scope_leave_caller scope_exit_handler = epee::misc_utils::create_scope_leave_handler([](){
+      tools::signal_handler::ignore();
+    });
     try
     {
       const bool testnet = tools::wallet2::has_testnet_option(vm);

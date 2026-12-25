@@ -3,8 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.14 check, version 2 (commit 3.16 brought a later fix to portable_binary_iarchive.hpp, so part 2 looks at
-# that file in place of part 1). Standard library only; needs Python 3.15 or newer.
+# Commit 3.14 check, version 3 (commits 3.16 and 3.19 brought later fixes to portable_binary_iarchive.hpp and
+# daemon.cpp, so part 2 looks at these two in place of part 1). Standard library only; needs Python 3.15 or newer.
 # Ombre 2.0.0 was made from Monero v0.18.5.4. Monero v0.18.5.5 followed on 3 December 2026 with fixes, and commit
 # 3.14 brings them to Ombre:
 #   - blockchain: a block of a side chain is held to the main chain's timestamp rule, the median of the 60 blocks
@@ -23,11 +23,11 @@
 #   - ombred warns about a ZMQ endpoint that is not bound to a loopback address.
 # Not taken: Monero's version number, checkpoints and README, and changes to files that Ombre removed.
 # The check:
-#   1. 20 files are upstream's, byte for byte: 17 of Monero v0.18.5.5 (16 that Ombre had not changed, and
+#   1. 19 files are upstream's, byte for byte: 16 of Monero v0.18.5.5 (15 that Ombre had not changed, and
 #      net_node.h, where Ombre had only emptied the list of DNS seed domains that upstream removed) and the 3 of
 #      supercop's commit 7934c2ee4. Their git blob ids are upstream's;
-#   2. the 7 other files that Ombre had changed, and portable_binary_iarchive.hpp, hold upstream's changes beside
-#      Ombre's own and later ones, and nothing names what upstream removed;
+#   2. the 7 other files that Ombre had changed, portable_binary_iarchive.hpp and daemon.cpp hold upstream's changes
+#      beside Ombre's own and later ones, and nothing names what upstream removed;
 #   3. the unit tests that came with the fixes pass, and so does peerlist_storage.store, which they changed;
 #   4. the core test gen_block_ts_alt_chain, which came with the timestamp fix, passes: a block that the main
 #      chain's rule accepts is accepted on a side chain of 62 blocks;
@@ -60,7 +60,6 @@ MONERO_BLOB = {
     "contrib/epee/src/net_ssl.cpp": "dd970eebaf7daef4dea0830a024e7d3df35de55c",
     "external/boost/archive/portable_binary_oarchive.hpp": "d97b50b0126cffd0d0586400798324c0463ca06c",
     "src/common/varint.h": "8a7f2b7939f37b006d4f23e41c3d9b949afb1282",
-    "src/daemon/daemon.cpp": "5bea1cc5ec5b27ab0ccac4acea21a1e209de9994",
     "src/p2p/net_node.h": "fd03a28dfd2e0ad3fd561fd5218ab04d215e4d1b",
     "src/rpc/zmq_server.cpp": "1cc3b7dbf69b888b120b842e56962c92045730c5",
     "tests/core_tests/block_validation.cpp": "bc6461c2ceb86b7962dd01aecaf54f9b5926cd4f",
@@ -81,11 +80,14 @@ SUPERCOP_BLOB = {
 BLOCKCHAIN, NET_NODE, CONFIG = "src/cryptonote_core/blockchain.cpp", "src/p2p/net_node.inl", "src/cryptonote_config.h"
 ARGS, WALLET2, WALLET2_H = "src/daemon/command_line_args.h", "src/wallet/wallet2.cpp", "src/wallet/wallet2.h"
 NODE_TEST = "tests/unit_tests/node_server.cpp"
-ARCHIVE = "external/boost/archive/portable_binary_iarchive.hpp"
+ARCHIVE, DAEMON = "external/boost/archive/portable_binary_iarchive.hpp", "src/daemon/daemon.cpp"
 # file: (what upstream's changes put there, what they removed, Ombre's own text that must still be there)
 MERGED = {
     ARCHIVE: (("    if(negative && l != std::numeric_limits<boost::intmax_t>::min())\n",), ("    if(negative)\n"
                "        l = -l;\n",), ()),
+    DAEMON: ((" Exposing ZMQ RPC to untrusted clients is unsafe, \"\n        \"even in restricted mode. Limit access "
+              "to trusted clients, for example with an SSH tunnel. Override with --\" +\n",),
+             ("Consider SSH tunnel or SSL proxy instead",), ("    tools::signal_handler::ignore();\n",)),
     BLOCKCHAIN: (("  const size_t count = std::min<uint64_t>(need_elements, start_top_height + 1);\n",
                   "    timestamps.push_back(m_db->get_block_timestamp(start_top_height - i));\n",
                   "      if (timestamps.size() < BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW)\n"

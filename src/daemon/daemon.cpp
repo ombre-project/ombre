@@ -244,6 +244,8 @@ bool t_daemon::run(bool interactive)
       this->stop_p2p();
   });
   epee::misc_utils::auto_scope_leave_caller scope_exit_handler = epee::misc_utils::create_scope_leave_handler([&](){
+    // the handler below uses stop and shutdown, and the database is closed only after they are gone
+    tools::signal_handler::ignore();
     stop = true;
     stop_thread.join();
   });
