@@ -60,12 +60,13 @@ try:
 
     src = open("src/rpc/rpc_version_str.cpp").read()
     pattern = re.search(r'std::regex\(\s*"((?:[^"\\]|\\.)*)"', src)[1].encode().decode("unicode_escape")
-    accepted = ["2.0.0", "2.0.0-release", f"2.0.0-{head}", "10.11.12", VERSION, f"{VERSION}-{head}"]
+    accepted = ["2.0.0", "2.0.0-release", f"2.0.0-{head}", "10.11.12", VERSION, f"{VERSION}-{head}",
+                "2.0.0-p2", "2.0.0-rc1"]   # pre-releases, since commit 3.21
     refused = ["", "invalid", "2.0", "0.18.5.4", "2.0.0-invalid", "2.0.0-release0", "2.0.0-fe3f6a3e60",
-               "2.0.0-fe3f6a3e6 ", "100.0.0"]
+               "2.0.0-fe3f6a3e6 ", "100.0.0", "2.0.0-p", "2.0.0-p100"]
     wrong = [s for s in accepted if not re.fullmatch(pattern, s)] + [s for s in refused if re.fullmatch(pattern, s)]
-    check("source: the validator accepts three numbers with an optional -release or 9-hex-digit suffix, and "
-          "nothing else", not wrong, f"pattern {pattern}" + (f"; wrong for {wrong}" if wrong else ""))
+    check("source: the validator accepts three numbers with an optional -release, -p2, -rc1 or 9-hex-digit suffix, "
+          "and nothing else", not wrong, f"pattern {pattern}" + (f"; wrong for {wrong}" if wrong else ""))
     test_src = open("tests/unit_tests/rpc_version_str.cpp").read()
     check("source: the unit test checks Ombre's version and three-number strings, and refuses 0.18.5.4",
           "is_version_string_valid(MONERO_VERSION)" in test_src and 'ASSERT_TRUE(is_version_string_valid("2.0.0"))'

@@ -37,6 +37,8 @@ TEST(rpc, is_version_string_valid)
   ASSERT_TRUE(is_version_string_valid(MONERO_VERSION));
   ASSERT_TRUE(is_version_string_valid("2.0.0"));
   ASSERT_TRUE(is_version_string_valid("2.0.0-release"));
+  ASSERT_TRUE(is_version_string_valid("2.0.0-p2"));
+  ASSERT_TRUE(is_version_string_valid("2.0.0-rc10"));
   ASSERT_TRUE(is_version_string_valid("2.0.0-fe3f6a3e6"));
   ASSERT_TRUE(is_version_string_valid("10.11.12"));
 
@@ -46,6 +48,9 @@ TEST(rpc, is_version_string_valid)
   ASSERT_FALSE(is_version_string_valid("0.18.5.4"));
   ASSERT_FALSE(is_version_string_valid("100.0.0"));
   ASSERT_FALSE(is_version_string_valid("2.0.0-invalid"));
+  ASSERT_FALSE(is_version_string_valid("2.0.0-p"));
+  ASSERT_FALSE(is_version_string_valid("2.0.0-p2a"));
+  ASSERT_FALSE(is_version_string_valid("2.0.0-rc100"));
   ASSERT_FALSE(is_version_string_valid("2.0.0-release0"));
   ASSERT_FALSE(is_version_string_valid("2.0.0-release "));
   ASSERT_FALSE(is_version_string_valid("2.0.0-fe3f6a3e60"));

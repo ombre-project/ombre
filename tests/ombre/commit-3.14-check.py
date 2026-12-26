@@ -3,8 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.14 check, version 3 (commits 3.16 and 3.19 brought later fixes to portable_binary_iarchive.hpp and
-# daemon.cpp, so part 2 looks at these two in place of part 1). Standard library only; needs Python 3.15 or newer.
+# Commit 3.14 check, version 4 (commits 3.16, 3.19 and 3.21 brought later changes to portable_binary_iarchive.hpp,
+# daemon.cpp and chaingen_main.cpp, so part 2 looks at these three in place of part 1). Standard library only; needs
+# Python 3.15 or newer.
 # Ombre 2.0.0 was made from Monero v0.18.5.4. Monero v0.18.5.5 followed on 3 December 2026 with fixes, and commit
 # 3.14 brings them to Ombre:
 #   - blockchain: a block of a side chain is held to the main chain's timestamp rule, the median of the 60 blocks
@@ -23,11 +24,11 @@
 #   - ombred warns about a ZMQ endpoint that is not bound to a loopback address.
 # Not taken: Monero's version number, checkpoints and README, and changes to files that Ombre removed.
 # The check:
-#   1. 19 files are upstream's, byte for byte: 16 of Monero v0.18.5.5 (15 that Ombre had not changed, and
+#   1. 18 files are upstream's, byte for byte: 15 of Monero v0.18.5.5 (14 that Ombre had not changed, and
 #      net_node.h, where Ombre had only emptied the list of DNS seed domains that upstream removed) and the 3 of
 #      supercop's commit 7934c2ee4. Their git blob ids are upstream's;
-#   2. the 7 other files that Ombre had changed, portable_binary_iarchive.hpp and daemon.cpp hold upstream's changes
-#      beside Ombre's own and later ones, and nothing names what upstream removed;
+#   2. the 7 other files that Ombre had changed, portable_binary_iarchive.hpp, daemon.cpp and chaingen_main.cpp hold
+#      upstream's changes beside Ombre's own and later ones, and nothing names what upstream removed;
 #   3. the unit tests that came with the fixes pass, and so does peerlist_storage.store, which they changed;
 #   4. the core test gen_block_ts_alt_chain, which came with the timestamp fix, passes: a block that the main
 #      chain's rule accepts is accepted on a side chain of 62 blocks;
@@ -64,7 +65,6 @@ MONERO_BLOB = {
     "src/rpc/zmq_server.cpp": "1cc3b7dbf69b888b120b842e56962c92045730c5",
     "tests/core_tests/block_validation.cpp": "bc6461c2ceb86b7962dd01aecaf54f9b5926cd4f",
     "tests/core_tests/block_validation.h": "e61d7316212ee46d2a1607e2929badff7f356c08",
-    "tests/core_tests/chaingen_main.cpp": "44eb5158d3f0ffb74cf9269a6ee24631caf9a457",
     "tests/unit_tests/levin.cpp": "de4e50eacbde6511bb28209e7c4bd66ee6ff7c2f",
     "tests/unit_tests/test_peerlist.cpp": "6a8c980d00ae7334dfdc6980e477477ea9e312af",
     "tests/unit_tests/varint.cpp": "0bf89dbe2b61a7bca636ed5c1b9c0d528d8d4cba",
@@ -81,6 +81,7 @@ BLOCKCHAIN, NET_NODE, CONFIG = "src/cryptonote_core/blockchain.cpp", "src/p2p/ne
 ARGS, WALLET2, WALLET2_H = "src/daemon/command_line_args.h", "src/wallet/wallet2.cpp", "src/wallet/wallet2.h"
 NODE_TEST = "tests/unit_tests/node_server.cpp"
 ARCHIVE, DAEMON = "external/boost/archive/portable_binary_iarchive.hpp", "src/daemon/daemon.cpp"
+CORE_TESTS = "tests/core_tests/chaingen_main.cpp"
 # file: (what upstream's changes put there, what they removed, Ombre's own text that must still be there)
 MERGED = {
     ARCHIVE: (("    if(negative && l != std::numeric_limits<boost::intmax_t>::min())\n",), ("    if(negative)\n"
@@ -88,6 +89,8 @@ MERGED = {
     DAEMON: ((" Exposing ZMQ RPC to untrusted clients is unsafe, \"\n        \"even in restricted mode. Limit access "
               "to trusted clients, for example with an SSH tunnel. Override with --\" +\n",),
              ("Consider SSH tunnel or SSL proxy instead",), ("    tools::signal_handler::ignore();\n",)),
+    CORE_TESTS: (("    GENERATE_AND_PLAY(gen_block_ts_alt_chain);\n",), (),
+                 ("    GENERATE_AND_PLAY(txpool_future_receive_time);\n",)),
     BLOCKCHAIN: (("  const size_t count = std::min<uint64_t>(need_elements, start_top_height + 1);\n",
                   "    timestamps.push_back(m_db->get_block_timestamp(start_top_height - i));\n",
                   "      if (timestamps.size() < BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW)\n"

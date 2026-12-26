@@ -1915,6 +1915,11 @@ void wallet2::scan_tx(const std::unordered_set<crypto::hash> &txids)
   THROW_WALLET_EXCEPTION_IF(m_background_syncing || m_is_background_wallet, error::wallet_internal_error,
     "cannot scan tx from background wallet");
 
+  // Ombre: encrypt the keys again, as process_pool_state does
+  auto keys_reencryptor = epee::misc_utils::create_scope_leave_handler([this]() {
+    m_encrypt_keys_after_refresh.reset();
+  });
+
   // Get the transactions from daemon in batches sorted lowest height to highest
   tx_entry_data txs_to_scan = get_tx_entries(txids);
   if (txs_to_scan.tx_entries.empty())
@@ -3979,6 +3984,10 @@ void wallet2::update_pool_state_from_pool_data(bool incremental, const std::vect
 void wallet2::process_pool_state(const std::vector<std::tuple<cryptonote::transaction, crypto::hash, bool>> &txs)
 {
   MTRACE("process_pool_state start");
+  // encrypt the keys again if an output for this wallet has decrypted them: what writes the keys file relies on that
+  auto keys_reencryptor = epee::misc_utils::create_scope_leave_handler([this]() {
+    m_encrypt_keys_after_refresh.reset();
+  });
   bool complete = false;
   auto reset_pool_on_failure = epee::misc_utils::create_scope_leave_handler([&]() {
     if (!complete)
@@ -4774,6 +4783,16 @@ boost::optional<wallet2::keys_file_data> wallet2::get_keys_file_data(const crypt
 
   if (watch_only || background_keys_file)
     account.forget_spend_key();
+  else if (!m_watch_only && !m_multisig && !m_is_background_wallet)
+  {
+    // Ombre: never write a spend key that load_keys_buf would refuse. If the keys in memory were not encrypted, as they
+    // should be here, the lines above have encrypted them.
+    hw::device &hwdev = account.get_device();
+    const cryptonote::account_keys &keys = account.get_keys();
+    CHECK_AND_ASSERT_MES(hwdev.device_protocol() == hw::device::PROTOCOL_COLD ||
+      hwdev.verify_keys(keys.m_spend_secret_key, keys.m_account_address.m_spend_public_key),
+      boost::none, "the spend key in memory is not the one of this wallet: its keys file is not written");
+  }
 
   account.encrypt_keys(key);
 
@@ -6237,12 +6256,12 @@ std::string wallet2::exchange_multisig_keys(const epee::wipeable_string &passwor
   // rounds passed
   m_multisig_rounds_passed = multisig_account.get_kex_rounds_complete();
 
+  // keys are encrypted again: the keys file is written after every round
+  keys_reencryptor = epee::misc_utils::auto_scope_leave_caller();
+
   // why is this necessary? who knows...
   if (multisig_account.multisig_is_ready())
   {
-    // keys are encrypted again
-    keys_reencryptor = epee::misc_utils::auto_scope_leave_caller();
-
     if (!m_wallet_file.empty())
     {
       bool r = store_keys(m_keys_file, password, false);

@@ -3,8 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.7 check, version 2 (when it stops unit_tests for running too long, it keeps what unit_tests printed on both
-# of its streams, where version 1 kept only standard output). Standard library only; needs Python 3.15 or newer.
+# Commit 3.7 check, version 3 (wallet_storage.cpp says how many tests it has, because commit 3.21 adds one to its 6;
+# since version 2, when it stops unit_tests for running too long, it keeps what unit_tests printed on both of its
+# streams). Standard library only; needs Python 3.15 or newer.
 # Commit 3.7 converts upstream's two test wallets in tests/data for Ombre, and fits the tests that read them:
 #   wallet_9svHk1     testnet wallet, old cache format; Serialization.portability_wallet reads it
 #   wallet_00fd416a   mainnet wallet, newer cache format; the wallet_storage tests copy, store and re-password it
@@ -293,8 +294,9 @@ try:
               "failed", rc == 0 and n == 4 and not failed,
               f"exit {rc}, {n} passed" + (f", failed {failed}" if failed else ""))
         rc, n, failed = run("wallet_storage.*")
-        check("wallet_storage's 6 tests pass; before 3.7, store_to_file2file and the two change_password_*_file tests "
-              "failed", rc == 0 and n == 6 and not failed,
+        total = len(re.findall(r"^TEST\(wallet_storage, ", open(WS).read(), re.M))
+        check(f"wallet_storage's {total} tests pass; before 3.7, store_to_file2file and the two "
+              "change_password_*_file tests failed", rc == 0 and n == total and total >= 6 and not failed,
               f"exit {rc}, {n} passed" + (f", failed {failed}" if failed else ""))
 except Exception as e:
     check("test run completed", False, f"{type(e).__name__}: {e}")

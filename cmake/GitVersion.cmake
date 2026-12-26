@@ -47,23 +47,36 @@ function (get_version_tag_from_git GIT)
         string(SUBSTRING ${COMMIT} 0 9 COMMIT)
         message(STATUS "You are currently on commit ${COMMIT}")
 
-        # Get all the tags
-        execute_process(COMMAND "${GIT}" tag -l --points-at HEAD
+        # Get all the tags, sorted by version
+        execute_process(COMMAND "${GIT}" tag -l --sort=version:refname --points-at HEAD
                         WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
                         RESULT_VARIABLE RET
-                        OUTPUT_VARIABLE TAG
+                        OUTPUT_VARIABLE TAGS
                         OUTPUT_STRIP_TRAILING_WHITESPACE)
+        string(REPLACE "\n" ";" TAGS "${TAGS}")
 
-        # Check if we're building that tagged commit or a different one
-        if(TAG)
+        # Ombre: only a tag like v2.0.0 makes a release. A tag like v2.0.0-p2 or v2.0.0-rc1 makes a pre-release, which
+        # goes by that name (2.0.0-p2); is_version_string_valid in src/rpc/rpc_version_str.cpp has to accept it. Any
+        # other tag does not count.
+        set(VERSIONTAG "${COMMIT}")
+        set(VERSION_IS_RELEASE "false")
+        foreach(TAG IN LISTS TAGS)
+            if(TAG MATCHES "^v[0-9.]+$")
+                set(VERSIONTAG "release")
+                set(VERSION_IS_RELEASE "true")
+                break()
+            elseif(TAG MATCHES "^v[0-9.]+-((p|rc)[0-9][0-9]?)$")
+                set(VERSIONTAG "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+
+        if(VERSION_IS_RELEASE)
             message(STATUS "You are building a tagged release")
-            set(VERSIONTAG "release")
-            set(VERSION_IS_RELEASE "true")
+        elseif(NOT VERSIONTAG STREQUAL COMMIT)
+            message(STATUS "You are building the pre-release ${VERSIONTAG}")
         else()
             message(STATUS "You are ahead of or behind a tagged release")
-            set(VERSIONTAG "${COMMIT}")
-            set(VERSION_IS_RELEASE "false")
-        endif()	    
+        endif()
     endif()
 
     set(VERSIONTAG "${VERSIONTAG}" PARENT_SCOPE)

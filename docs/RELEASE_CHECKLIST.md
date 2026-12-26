@@ -30,71 +30,91 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
   * `python3.15 tests/ombre/run-tests.py unit` (unit tests)
   * `python3.15 tests/ombre/run-tests.py ctest` (CTest suites)
   * `python3.15 tests/ombre/run-tests.py checks` (custom Ombre regression checks)
-  * Core tests (`core_tests`) and functional RPC tests (4.5 GB+ RAM host)
+  * `python3.15 tests/ombre/run-tests.py core` (`core_tests`)
+  * `python3.15 tests/ombre/run-tests.py functional` (upstream's RPC tests, on a
+    host with 4.5 GB+ of free RAM)
 * [ ] Verify `utils/ombre/legacy.py` and `utils/ombre/block1.py` deterministic
       outputs match expected test vectors on Python 3.15+.
 * [ ] Perform multi-node local network smoke test (mining, sync, transaction
       relay, wallet send/receive, clean shutdown) across at least two machines.
 
-## 3. Git Tagging
+## 3. Trial Build
+
+`.github/workflows/release.yml` builds the release binaries on GitHub's
+machines. Started by hand it does the same as for a tag, but publishes nothing.
+
+* [ ] GitHub has the release commit, and it is the one on SourceForge. Both
+      commands print the same hash:
+
+```bash
+git ls-remote https://git.code.sf.net/p/ombre/code main
+git ls-remote https://github.com/ombre-project/ombre.git main
+```
+
+* [ ] On GitHub: **Actions** -> **Release Binaries** -> **Run workflow**, with
+      the target `all` and the version, such as `v2.0.0-p2`.
+* [ ] All jobs are green. `windows-x86_64 programs on Windows` starts the
+      Windows programs on a real Windows, in a folder with letters like `é` in
+      its name (`tests/ombre/windows-check.py`).
+* [ ] If the log of `macos-arm64` warns that a program links dynamically to
+      Homebrew, name those libraries in the release notes: it does not start
+      without them.
+
+## 4. Git Tagging
 
 * [ ] Confirm `git status` is clean on the release commit.
-* [ ] Create a GPG-signed annotated tag and push it to SourceForge:
+* [ ] Choose the name: `v2.0.0` for a release, `v2.0.0-p2` or `v2.0.0-rc1` for a
+      pre-release. The programs take theirs from the tag
+      (`cmake/GitVersion.cmake`): `v2.0.0-release`, `v2.0.0-p2`, `v2.0.0-rc1`.
+* [ ] Create a GPG-signed annotated tag, and push it:
 
 ```bash
-git tag -s v2.0.0 -m "Ombre Phoenix v2.0.0"
-git push origin main v2.0.0
+git tag -s v2.0.0-p2 -m "Ombre Phoenix v2.0.0-p2"
+git push origin main v2.0.0-p2
 ```
 
-## 4. Portable Release Builds
+## 5. Release Binaries
 
-Build from a clean clone (`git clone https://git.code.sf.net/p/ombre/code ombre`)
-checked out at the exact release tag:
+The tag starts the workflow again. It makes a draft release on GitHub with these
+archives, their checksums in `SHA256SUMS`, and an attestation of where they were
+built:
 
-* [ ] **Linux `x86_64` (Universal Static `musl`):**
-  * Built on Debian 13 using Bootlin `x86-64--musl--stable-2021.11-5` +
-    `contrib/depends`, `-DARCH=x86-64`, `-DSTACK_TRACE=OFF`,
-    `-DUSE_READLINE=OFF`, `-DUSE_DEVICE_TREZOR=OFF`, `-DSTATIC=ON`,
-    `-DCMAKE_EXE_LINKER_FLAGS="-no-pie -static"`,
-    `-DCMAKE_EXE_LINKER_FLAGS_RELEASE="-no-pie -static"`,
-    `-DCMAKE_LINK_SEARCH_START_STATIC=ON`, `-DCMAKE_LINK_SEARCH_END_STATIC=ON`.
-  * Audit all 14 executables in `bin/`: zero `PT_INTERP` headers (`readelf -l`),
-    `ldd` shows `not a dynamic executable` / `statically linked`.
-  * Strip with `x86_64-pc-linux-musl-strip` and re-test `--version`.
-  * Package as `ombre-linux-x64-v2.0.0.tar.bz2`.
-* [ ] **Windows `x86_64` (MSYS2 MINGW64 — untested on `v2.0.0`, when ready):**
-  * Built with `make USE_SINGLE_BUILDDIR=1 release-static-win64`.
-  * Confirm no stray MinGW DLL dependencies (`objdump -p ombred.exe | grep "DLL Name"`).
-  * Package as `ombre-win-x64-v2.0.0.zip`.
-* [ ] **macOS `arm64` / `x86_64` (untested on `v2.0.0`, when ready):**
-  * Built with `-DARCH=armv8-a` (`arm64`) and/or `-DARCH=x86-64` (Intel) against `openssl@3`.
-  * Package as `ombre-mac-armv8-v2.0.0.tar.bz2` and `ombre-mac-x64-v2.0.0.tar.bz2`.
+```text
+ombre-linux-x86_64-v2.0.0-p2.tar.xz      static, with musl
+ombre-linux-arm64-v2.0.0-p2.tar.xz       static, with musl
+ombre-windows-x86_64-v2.0.0-p2.zip       static, with MinGW-w64
+ombre-macos-arm64-v2.0.0-p2.tar.xz
+```
 
-## 5. Checksums, GPG Signature, and SourceForge FRS Upload
+* [ ] Download the files of the draft, and run `sha256sum -c SHA256SUMS`.
+* [ ] `./ombred --version` from the Linux archive says the name of the tag.
+* [ ] Publish the draft.
 
-* [ ] Stage all release archives in `build/sf-release/v2.0.0/`.
-* [ ] Generate combined `SHA256SUMS.txt` and detached GPG signature:
+## 6. GPG Signature and SourceForge FRS Upload
+
+* [ ] Put the same files into a folder with the name of the version, without the
+      `v`, and sign the checksums there:
 
 ```bash
-(cd build/sf-release/v2.0.0 && sha256sum ombre-*-v2.0.0.* > SHA256SUMS.txt)
-gpg --armor --detach-sign --output build/sf-release/v2.0.0/SHA256SUMS.txt.asc \
-  build/sf-release/v2.0.0/SHA256SUMS.txt
-gpg --verify build/sf-release/v2.0.0/SHA256SUMS.txt.asc \
-  build/sf-release/v2.0.0/SHA256SUMS.txt
+cd 2.0.0-p2
+gpg --armor --detach-sign SHA256SUMS
+gpg --verify SHA256SUMS.asc SHA256SUMS
 ```
 
-* [ ] Add concise release notes as `build/sf-release/v2.0.0/README.rst` (under 64 KB).
-* [ ] Upload via `rsync` over SSH to `/home/frs/project/ombre/v2.0.0/` (never
-      overwrite an already-published filename).
+* [ ] Add concise release notes as `README.rst` (under 64 KB).
+* [ ] Upload the folder with `rsync` over SSH to `/home/frs/project/ombre/`
+      (never overwrite an already-published filename).
 * [ ] In SourceForge File Manager (`i` icon):
-  * Set **Default download for** -> **Linux** (`ombre-linux-x64-v2.0.0.tar.bz2`),
-    **Windows** (`ombre-win-x64-v2.0.0.zip`), and **Mac** (`ombre-mac-armv8-v2.0.0.tar.bz2`).
-  * Check **Exclude stats** on `SHA256SUMS.txt`, `SHA256SUMS.txt.asc`, and `README.rst`.
+  * Set **Default download for** -> **Linux** (the `linux-x86_64` archive),
+    **Windows**, and **Mac**.
+  * Check **Exclude stats** on `SHA256SUMS`, `SHA256SUMS.asc`, and `README.rst`.
 
-## 6. Post-Release Verification
+## 7. Post-Release Verification
 
 * [ ] Download each published archive from SourceForge's public mirror URL into
-      a clean temporary directory and verify `sha256sum -c SHA256SUMS.txt` and
-      `gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`.
+      a clean temporary directory and verify `sha256sum -c SHA256SUMS` and
+      `gpg --verify SHA256SUMS.asc SHA256SUMS`.
 * [ ] Test `/files/latest/download` OS routing with `curl -sI -A ...`.
-* [ ] Publish release notes and checksums on `ombre.network`.
+* [ ] Publish release notes and checksums on `ombre.cash`.
+* [ ] Update what downloads these archives by version and checksum, such as
+      `tests/ombre_release.py` of the desktop wallet.

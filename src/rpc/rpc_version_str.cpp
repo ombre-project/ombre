@@ -40,12 +40,13 @@ namespace rpc
 // 1) Three numbers, one to two digits each, separated by periods
 // 2) Optionally, one of the following suffixes:
 //      a) -release
-//      b) -<hash> where <hash> is exactly nine lowercase hex digits
+//      b) -p<number> or -rc<number> for a pre-release, one to two digits (see cmake/GitVersion.cmake)
+//      c) -<hash> where <hash> is exactly nine lowercase hex digits
 
 bool is_version_string_valid(const std::string& str)
 {
     return std::regex_match(str, std::regex(
-        "^\\d{1,2}(\\.\\d{1,2}){2}(-(release|[0-9a-f]{9}))?$",
+        "^\\d{1,2}(\\.\\d{1,2}){2}(-(release|(p|rc)\\d{1,2}|[0-9a-f]{9}))?$",
         std::regex_constants::nosubs
     ));
 }

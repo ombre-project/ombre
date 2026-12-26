@@ -18,8 +18,8 @@
 # functional mode does, when this Python lacks the packages that the 3.11 check needs. Version 15 moves into
 # tests/ombre/ with the checks, which were kept outside the repository until then, and adds the commit 3.12c
 # check. Version 16 adds the commit 3.13 check, and has the unit mode stop before it starts when test_notifier,
-# the program that the unit test notify.works starts, is not built. Versions 17 to 23 add the checks of commits
-# 3.14 to 3.20.
+# the program that the unit test notify.works starts, is not built. Versions 17 to 24 add the checks of commits
+# 3.14 to 3.21.
 #
 # Runs Ombre's test programs from the source folder. Before every test it prints one start line,
 #     === HH:MM:SS <relative path> <test name> ===        (at most 100 characters)
@@ -39,7 +39,7 @@
 #   ctest     the small CTest suites: hash, crypto, difficulty, block_weight, wallet-crypto-bench
 #   core      build/tests/tests/core_tests/core_tests, one process per test; it leaves out
 #             gen_block_invalid_binary_format unless --skip says otherwise (--skip '' runs it)
-#   checks    the regression checks in tests/ombre/ (3.20 to 3.1 and Phase 2), against build/release/bin;
+#   checks    the regression checks in tests/ombre/ (3.21 to 3.1 and Phase 2), against build/release/bin;
 #             the 3.11 check needs the same Python packages as the functional mode
 #   functional  upstream's Python RPC tests in tests/functional_tests: check_missing_rpc_methods.py, then
 #             functional_tests_rpc.py, which starts 4 daemons and 6 wallets of build/release/bin on fixed
@@ -70,7 +70,8 @@ UNIT_HELPER = "test_notifier"                       # notify.works starts it fro
 CORE_SKIP = "gen_block_invalid_binary_format"      # mines blocks for 30 minutes to 3 hours (upstream's note)
 CTEST_LEAVE_OUT = "unit_tests|core_tests|functional|check_missing"   # run by other modes, or not ready
 CHECKS_FOLDER = "tests/ombre"                       # the checks, beside this runner
-CHECKS = ("commit-3.20-check.py", "commit-3.19-check.py", "commit-3.18-check.py", "commit-3.17-check.py",
+CHECKS = ("commit-3.21-check.py",
+          "commit-3.20-check.py", "commit-3.19-check.py", "commit-3.18-check.py", "commit-3.17-check.py",
           "commit-3.16-check.py", "commit-3.15-check.py", "commit-3.14-check.py",
           "commit-3.13-check.py", "commit-3.12c-check.py", "commit-3.12b-check.py", "commit-3.12a-check.py",
           "commit-3.11-check.py", "commit-3.10-check.py", "commit-3.9-check.py", "commit-3.8-check.py",

@@ -3,8 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.8 check, version 2 (it keeps what a stopped core test printed on both of its streams, where
-# version 1 kept only standard output). Standard library only; needs Python 3.15 or newer.
+# Commit 3.8 check, version 3 (since commit 3.21, chaingen.h also has one later change of Monero's, which this check
+# expects there; version 2 keeps what a stopped core test printed on both of its streams). Standard library only;
+# needs Python 3.15 or newer.
 # Commit 3.8 fits two amounts of the core tests to Ombre:
 #   chaingen.h      TESTS_DEFAULT_FEE, the fee of every test transaction, is 2 * 10^7 atomic units instead of
 #                   2 * 10^10. Upstream's 2 * 10^10 is 0.02 XMR at 12 decimals; at Ombre's 9 decimals it is 20 OMB,
@@ -40,6 +41,8 @@ for path in (CHAINGEN, DOUBLE_SPEND, CONFIG):
 UPSTREAM_BLOB = {CHAINGEN: "35b3521350026f292794be477f03cd40b94f2ec2",
                  DOUBLE_SPEND: "6dccd6a0c9d665e2ac4c3ac39238660ad23827b1",
                  CONFIG: "82891b9de052b8984a829e7dbd0baeb1ab117392"}
+# Monero's later change to chaingen.h, from its pull request #11318: the core tests ask no DNS server
+LATER = ("  if (!c.init(vm, test_options_))\n", "  if (!c.init(vm, test_options_, nullptr, false))\n")
 # money constants of cryptonote_config.h that Ombre divided by 1000: COIN, and the fee and dust constants
 MONEY = ("COIN", "FEE_PER_KB_OLD", "FEE_PER_KB", "FEE_PER_BYTE", "DYNAMIC_FEE_PER_KB_BASE_FEE",
          "DYNAMIC_FEE_PER_KB_BASE_BLOCK_REWARD", "DEFAULT_DUST_THRESHOLD", "BASE_REWARD_CLAMP_THRESHOLD")
@@ -123,12 +126,13 @@ try:
           CORE if built else f"{CORE} not found")
 
     # 2. chaingen.h: the fee
-    gone, added = changed(upstream(CHAINGEN), open(CHAINGEN).read())
+    gone, added = changed(upstream(CHAINGEN).replace(*LATER), open(CHAINGEN).read())
     fee_old = fee_of(gone[0]) if len(gone) == 1 else 0
     fee_new = fee_of(added[0]) if len(added) == 1 else 0
     scaled = all(monero[n] == 1000 * ombre[n] for n in MONEY)
-    check("source: chaingen.h is upstream's with one line changed: TESTS_DEFAULT_FEE is upstream's fee divided by "
-          "1000, as COIN and the fee and dust constants of cryptonote_config.h are: 0.02 OMB, as it was 0.02 XMR",
+    check("source: chaingen.h is upstream's with Monero's later change and one line changed: TESTS_DEFAULT_FEE is "
+          "upstream's fee divided by 1000, as COIN and the fee and dust constants of cryptonote_config.h are: 0.02 "
+          "OMB, as it was 0.02 XMR",
           len(gone) == 1 and added == [FEE_LINE] and fee_old == 1000 * fee_new and scaled
           and fee_new * 50 == ombre["COIN"],
           f"{fee_old:,} -> {fee_new:,} atomic units; COIN {monero['COIN']:,} -> {ombre['COIN']:,}; "

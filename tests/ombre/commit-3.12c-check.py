@@ -6,8 +6,8 @@
 # Commit 3.12c check. Standard library only; needs Python 3.15 or newer.
 # Commit 3.12c moves Ombre's regression checks and their runner, kept outside the repository until then, into
 # tests/ombre/, with cleanups in the checks of 2.3a and 3.2 to 3.11 and in utils/ombre/legacy.py. The check:
-#   1. tests/ombre holds the runner and exactly the checks that its list names: files that compile, tracked by git
-#      as normal files;
+#   1. tests/ombre holds the runner, exactly the checks that its list names, and windows-check.py, which the release
+#      workflow runs on Windows (since commit 3.21): files that compile, tracked by git as normal files;
 #   2. each of them says to run it from the source folder as tests/ombre/<its name>, and none names the folder
 #      "checks" where they were kept before;
 #   3. no file in tests/ombre or utils/ombre names a home folder or the temporary folder of one machine;
@@ -81,8 +81,9 @@ try:
     constants = runner_constants()
     listed = list(constants.get("CHECKS", ()))
     files = sorted(name for name in os.listdir(FOLDER) if name != "__pycache__")
-    want = sorted(listed + ["run-tests.py"])
-    check(f"{FOLDER} holds the runner and exactly the {len(listed)} checks that its list names, each once",
+    want = sorted(listed + ["run-tests.py", "windows-check.py"])
+    check(f"{FOLDER} holds the runner, exactly the {len(listed)} checks that its list names, each once, and "
+          "windows-check.py",
           constants.get("CHECKS_FOLDER") == FOLDER and files == want and len(set(listed)) == len(listed),
           f"runner's folder {constants.get('CHECKS_FOLDER')!r}; " + (f"{len(files)} files" if files == want else
           f"not listed: {sorted(set(files) - set(want))}; missing: {sorted(set(want) - set(files))}"))

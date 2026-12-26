@@ -3,8 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.6 check, version 3 (uri.cpp says how many tests it has, because commit 3.19 adds three to its 31; since
-# version 2, when it stops unit_tests for running too long, it keeps what unit_tests printed on both of its streams).
+# Commit 3.6 check, version 4 (uri.cpp and multisig.cpp say how many tests they have, because commit 3.19 adds three to
+# uri.cpp's 31, and commit 3.21 one to multisig.cpp's 7; since version 2, when it stops unit_tests for running too long,
+# it keeps what unit_tests printed on both of its streams).
 # Standard library only; needs Python 3.15 or newer.
 # Commit 3.6 fits two upstream unit tests to Ombre's testnet:
 #   uri.cpp       the wallet reads only ombre: URIs, so every test URI says ombre: instead of monero:, and the test
@@ -194,7 +195,9 @@ try:
               rc == 0 and n == total and total >= 31 and not failed,
               f"exit {rc}, {n} passed" + (f", failed {failed}" if failed else ""))
         rc, n, failed = run("multisig.*")
-        check("multisig: all 7 tests pass; before 3.6, the 6 make_ tests failed", rc == 0 and n == 7 and not failed,
+        total = len(re.findall(r"^TEST\(multisig, ", multisig, re.M))
+        check(f"multisig: all {total} tests pass; before 3.6, the 6 make_ tests failed",
+              rc == 0 and n == total and total >= 7 and not failed,
               f"exit {rc}, {n} passed" + (f", failed {failed}" if failed else ""))
 except Exception as e:
     check("test run completed", False, f"{type(e).__name__}: {e}")

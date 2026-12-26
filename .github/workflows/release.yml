@@ -303,7 +303,16 @@ jobs:
             cat "${TMPD}/ombred.log" || true
             exit 1
           fi
-          kill "${PID}" && wait "${PID}" || true
+          kill "${PID}"
+          timeout 60 tail --pid="${PID}" -f /dev/null || kill -9 "${PID}"
+          STATUS=0
+          wait "${PID}" || STATUS=$?
+          if [ "${STATUS}" -ne 0 ]; then
+            echo "ERROR: ombred ended with exit code ${STATUS} after SIGTERM; ombred.log:"
+            cat "${TMPD}/ombred.log" || true
+            exit 1
+          fi
+          echo "Smoke test OK: ombred ended with exit code 0 after SIGTERM"
           trap - EXIT
           rm -rf "${TMPD}"
 
@@ -434,6 +443,10 @@ jobs:
                 echo "${LEAKS}" | head -20
                 exit 1
               fi
+              if ! grep -aq '<activeCodePage .*>UTF-8</activeCodePage>' "dist/${PKG}/${b}"; then
+                echo "ERROR: ${b} lacks the manifest that asks Windows for UTF-8 (src/common/utf-8.rc)"
+                exit 1
+              fi
             fi
           done
           cp LICENSE README.md "dist/${PKG}/"
@@ -450,6 +463,30 @@ jobs:
             dist/ombre-*.zip
             dist/ombre-*.sha256
 
+  # publish does not wait for this job: look at its result before you publish the draft
+  try-windows:
+    name: windows-x86_64 programs on Windows
+    needs: build-windows
+    runs-on: windows-2025
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout the check
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/ombre
+
+      - name: Download the Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ombre-windows-x86_64
+          path: dist
+
+      - name: Start the programs, in a folder with other letters than a to z
+        shell: bash
+        run: |
+          python -m zipfile -e dist/ombre-*.zip dist
+          python tests/ombre/windows-check.py dist/ombre-windows-x86_64-*/
 
   build-macos:
     name: macos-arm64

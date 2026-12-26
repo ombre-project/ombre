@@ -268,6 +268,48 @@ TEST(wallet_storage, change_password_mem2file)
     EXPECT_EQ(primary_address_1, primary_address_2);
 }
 
+// Ombre: a keys file is made from keys that are encrypted in memory. When they are not, the file has to stay as it is.
+TEST(wallet_storage, keeps_the_keys_file_while_the_keys_in_memory_are_decrypted)
+{
+    const path wallet_file = unit_test::data_dir / "wallet_decrypted_in_memory";
+    const std::string keys_file = wallet_file.string() + ".keys";
+    remove(wallet_file);
+    remove(keys_file);
+
+    const epee::wipeable_string password("beepbeep"), new_password("boopboop");
+    std::string address;
+    {
+        tools::wallet2 w;
+        w.generate(wallet_file.string(), password);
+        address = w.get_address_as_str();
+        std::string before, after;
+        ASSERT_TRUE(load_file_to_string(keys_file, before));
+
+        w.decrypt_keys(password);
+        EXPECT_THROW(w.rewrite(wallet_file.string(), password), tools::error::file_save_error);
+        ASSERT_TRUE(load_file_to_string(keys_file, after));
+        EXPECT_EQ(before, after);
+
+        w.encrypt_keys(password);
+        EXPECT_NO_THROW(w.rewrite(wallet_file.string(), password));
+        ASSERT_TRUE(load_file_to_string(keys_file, after));
+        EXPECT_NE(before, after);
+    }
+    {
+        tools::wallet2 w;
+        ASSERT_NO_THROW(w.load(wallet_file.string(), password));
+        EXPECT_EQ(address, w.get_address_as_str());
+
+        w.decrypt_keys(password);
+        EXPECT_THROW(w.change_password(wallet_file.string(), password, new_password), tools::error::file_save_error);
+    }
+    {
+        tools::wallet2 w;
+        ASSERT_NO_THROW(w.load(wallet_file.string(), password));
+        EXPECT_EQ(address, w.get_address_as_str());
+    }
+}
+
 TEST(wallet_sign, requires_the_selected_private_key)
 {
     const epee::wipeable_string password("test-password");

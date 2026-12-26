@@ -5,7 +5,7 @@ Copyright (c) 2014-2026, The Monero Project
 
 > **Status:** In development — no public mainnet or testnet is running yet. Mainnet currently has no seed nodes and uses a year-2100 launch placeholder, so no block after Block 1 can be mined on mainnet until launch. Public testnet is planned for Phase 5; the mainnet node, wallet, and mining commands below apply after launch.
 
-**Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5` and eighteen later fixes.
+**Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5` and twenty-one later fixes.
 
 Continuing the original Ombre mission—a fast **60-second** privacy coin with **no ICO, no developer premine, and no masternodes**—**Ombre "Phoenix" `v2.0.0`** upgrades the protocol to modern Monero cryptography (RingCT, Bulletproofs+, View Tags, CLSAG, RandomX) while removing the legacy 1.x development tax completely so **100% of mined block rewards go to miners**. Block 1 only re-issues the balances of verified legacy Ombre 1.x holders; legacy 1.x dev-fund addresses are excluded.
 
@@ -169,6 +169,8 @@ git clone https://git.code.sf.net/p/ombre/code ombre
 cd ombre
 ```
 
+The published programs come from [`release.yml`](.github/workflows/release.yml), which runs on GitHub's machines: static ones with `musl` for Linux, cross-compiled ones with MinGW-w64 and `contrib/depends` for Windows, and ones with Homebrew's libraries for macOS. On Windows, files and folders with letters like `é` in their names need Windows 10 version 1903 or newer.
+
 ### Memory & Parallel Jobs (`-j`)
 
 Compiling `src/wallet/wallet2.cpp` peaks at roughly **3.1 GB RAM** per compiler process:
@@ -310,12 +312,13 @@ Phase 3 test gate at `a4f26f6fe` (excluding network-dependent DNS tests): **1,27
 
 ## Ecosystem & Companion Tools
 
-Planned and in-progress companion ports for Ombre "Phoenix" `v2.0.0`:
-* **XMRig** — `"OmbreRX1"` Argon2 salt support (including explicit light-mode mining for low-RAM machines)
-* **P2Pool (`v4.18.1`)** — Decentralized pool mining for Ombre
-* **Onion Blockchain Explorer** — Privacy-preserving block explorer
-* **Browser Light Wallet** — Lightweight client-side wallet
-* **Website & Documentation** — Multilingual static site (`ombre.network`)
+Companion projects for Ombre "Phoenix" `v2.0.0`. Like Ombre itself they are in development, each in a repository of its own on SourceForge:
+* **[xmrig](https://sourceforge.net/p/ombre/xmrig/)** — XMRig for Ombre only, with an explicit light mode for low-RAM machines
+* **[p2pool](https://sourceforge.net/p/ombre/p2pool/)** — P2Pool `v4.18.1` for Ombre: decentralized pool mining
+* **[explorer](https://sourceforge.net/p/ombre/explorer/)** — Privacy-preserving block explorer
+* **[web-wallet](https://sourceforge.net/p/ombre/web-wallet/)**, **[desktop-wallet](https://sourceforge.net/p/ombre/desktop-wallet/)**, and **[android-wallet](https://sourceforge.net/p/ombre/android-wallet/)** — Non-custodial wallets for the browser, for Linux, Windows, and macOS, and for Android
+* **[exchange](https://sourceforge.net/p/ombre/exchange/)** — Peer-to-peer atomic swaps
+* **Website** — [ombre.cash](https://ombre.cash)
 
 ---
 

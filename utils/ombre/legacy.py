@@ -29,7 +29,8 @@
 # manifest; it refuses integrated addresses and subaddresses (the claim goes to the main address). NETWORK is
 # mainnet (the default), testnet or stagenet, for both the legacy and the Ombre address.
 #
-# Legacy Ombre's rules, from its source (github.com/ombre-project/ombre, version 1.5.0), which this script follows:
+# Legacy Ombre's rules, from its source (github.com/ombre-project/ombre-legacy, version 1.5.0), as this script
+# follows them:
 #   - words: the same 12 word lists as Ombre's src/mnemonics, read from there. A word matches on its first
 #     "unique prefix length" letters; the language is the one with the most whole words in the seed.
 #   - 25 words: 24 words give 32 bytes, 3 words per 4 bytes (little-endian): with n = 1626 words and word indices
