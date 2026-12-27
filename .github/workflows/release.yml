@@ -226,7 +226,7 @@ jobs:
                 echo "Static tail libraries: ${EXTRA_LIBS}"
 
                 CMAKE_TESTS="OFF"
-                TARGETS="daemon simplewallet wallet_rpc_server blockchain_export blockchain_import blockchain_prune"
+                TARGETS="daemon simplewallet wallet_rpc_server checkpoint_signer blockchain_export blockchain_import blockchain_prune"
                 if [ "${RUN_TESTS}" = "true" ]; then
                   CMAKE_TESTS="ON"
                   TARGETS="${TARGETS} unit_tests"
@@ -266,7 +266,7 @@ jobs:
           VER: ${{ needs.plan.outputs.version }}
         run: |
           BIN="build/release/bin"
-          CORE_BINS=(ombred ombre-wallet-cli ombre-wallet-rpc)
+          CORE_BINS=(ombred ombre-wallet-cli ombre-wallet-rpc ombre-checkpoint-signer)
           OPT_BINS=(ombre-blockchain-export ombre-blockchain-import ombre-blockchain-prune)
 
           for b in "${CORE_BINS[@]}"; do
@@ -282,6 +282,7 @@ jobs:
           "${BIN}/ombred" --version
           "${BIN}/ombre-wallet-cli" --version
           "${BIN}/ombre-wallet-rpc" --version
+          "${BIN}/ombre-checkpoint-signer" --version
 
           TMPD="$(mktemp -d)"
           "${BIN}/ombred" --regtest --offline --no-zmq --non-interactive \
@@ -313,6 +314,20 @@ jobs:
             exit 1
           fi
           echo "Smoke test OK: ombred ended with exit code 0 after SIGTERM"
+
+          # The signer speaks HTTPS, so its static OpenSSL has to find the certificates of this host. The operator may be
+          # down, so this only warns.
+          "${BIN}/ombre-checkpoint-signer" new-key --key-file "${TMPD}/signer.key"
+          SAID="$("${BIN}/ombre-checkpoint-signer" status --testnet --key-file "${TMPD}/signer.key" \
+            --algorand-api https://testnet-api.4160.nodely.dev \
+            --algorand-api https://testnet-api.algonode.xyz \
+            --algorand-api https://testnet-api.algonode.network 2>&1 || true)"
+          if grep -q 'Algorand account: ' <<< "${SAID}"; then
+            echo "Smoke test OK: ombre-checkpoint-signer read an account of Algorand's TestNet"
+          else
+            echo "::warning::ombre-checkpoint-signer got no answer from Algorand's TestNet"
+            echo "${SAID}"
+          fi
           trap - EXIT
           rm -rf "${TMPD}"
 

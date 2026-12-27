@@ -1,0 +1,32 @@
+[Unit]
+Description=Ombre Checkpoint Signer
+Wants=network-online.target
+After=network-online.target ombred.service
+
+[Service]
+User=ombre-signer
+Group=ombre-signer
+StateDirectory=ombre-signer
+StateDirectoryMode=0700
+
+Type=simple
+ExecStart=/usr/bin/ombre-checkpoint-signer run --config-file /etc/ombre-checkpoint-signer.conf
+
+Restart=always
+RestartSec=10
+
+# It needs its folder and the network, and nothing else
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

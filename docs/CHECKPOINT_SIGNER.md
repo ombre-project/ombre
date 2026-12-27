@@ -1,0 +1,157 @@
+# Running a Checkpoint Signer
+
+Five signers agree on a block every five blocks and sign it, and then no node
+undoes it any more. [SIGNED_CHECKPOINTS.md](SIGNED_CHECKPOINTS.md) specifies
+this. This page is for those five. Nobody else needs `ombre-checkpoint-signer`:
+every `ombred` checks the signatures by itself, and never contacts Algorand.
+
+**There is no list of signers yet**, neither for mainnet nor for testnet. A
+release will bring the first one.
+
+## What a signer needs
+
+* A Linux server that is always on, with its own full node. The five signers
+  should be at five different providers.
+* `ombred` and `ombre-checkpoint-signer` from the same release. Both are in the
+  Linux archives. The example configuration and the service files are in `utils`
+  of the source code.
+* The package `ca-certificates`, because the program checks the certificates of
+  the Algorand APIs.
+* The APIs of three Algorand nodes, run by **three different operators**. The
+  program believes only what two of them say. It asks each one about a thousand
+  times a day, so compare that with the limits of a free plan.
+* About 65 ALGO a year. A vote costs 0.001 ALGO, and three votes settle a
+  height, so the signers take turns.
+
+Everybody can see on Algorand where a signer's ALGO come from. The three
+operators see his server's IP address, too.
+
+Some operators and their APIs, as they describe them in December 2026. Try yours
+with `status` before you rely on them:
+
+| Operator | `algorand-api=` |
+| :--- | :--- |
+| [Nodely](https://nodely.io/docs/free/endpoints/), without a key | `https://mainnet-api.4160.nodely.dev` |
+| [Tatum](https://tatum.io/chain/algorand) | `https://algorand-mainnet-algod.gateway.tatum.io x-api-key: KEY` |
+| [Blockdaemon](https://docs.blockdaemon.com/docs/access-algorand-rpc-via-algod-api.md) | `https://svc.blockdaemon.com/algorand/mainnet/native X-API-Key: KEY` |
+| your own `algod` on the same machine | `http://127.0.0.1:8080 X-Algo-API-Token: TOKEN` |
+
+Ombre's testnet and stagenet use Algorand's TestNet. Nodely and Tatum have the
+same names there, with `testnet` in place of `mainnet`. AlgoNode is Nodely, so
+the two together are one operator.
+
+## Setting it up
+
+1. Put both programs where the service files expect them, and give the signer its
+   own user, so that not even `ombred` can read the key:
+
+   ```bash
+   sudo install ombred ombre-checkpoint-signer /usr/bin/
+   sudo useradd --system --home-dir /var/lib/ombre-signer --create-home --shell /usr/sbin/nologin ombre-signer
+   sudo chmod 700 /var/lib/ombre-signer
+   ```
+
+2. Make the key. This prints the public key and the Algorand address that
+   belong to it:
+
+   ```bash
+   sudo -u ombre-signer ombre-checkpoint-signer new-key --key-file /var/lib/ombre-signer/signer.key
+   ```
+
+   Whoever has this file can vote and sign as you, so make no copy on another
+   machine that is online. Do not import the key into an Algorand wallet, and
+   never rekey the account.
+
+3. Send ALGO to the address. 0.1 ALGO must always stay there, and 0.4 ALGO more
+   if you create the contract. For Ombre's testnet it takes ALGO of Algorand's
+   TestNet, and [their faucet](https://dev.algorand.co/concepts/accounts/funding)
+   gives them away.
+
+4. Copy `utils/conf/ombre-checkpoint-signer.conf` to `/etc`, and put your three
+   APIs into it. It may hold keys, so only the signer should read it:
+
+   ```bash
+   sudo install -o root -g ombre-signer -m 640 utils/conf/ombre-checkpoint-signer.conf /etc/
+   ```
+
+5. Start `ombred` with these options besides your own. The last one stands there
+   four times, once for the node of each other signer:
+
+   ```text
+   checkpoint-signer=1
+   keep-alt-blocks=1
+   add-priority-node=ADDRESS:19743
+   ```
+
+   The signer needs the unrestricted RPC port, which listens on 127.0.0.1 only.
+   Never open it to the internet. For everybody else there is
+   `--rpc-restricted-bind-port`.
+
+6. Look at everything once. The exit code is 0 if nothing is wrong:
+
+   ```bash
+   sudo -u ombre-signer ombre-checkpoint-signer status --config-file /etc/ombre-checkpoint-signer.conf
+   ```
+
+7. Install `utils/systemd/ombre-checkpoint-signer.service`, and start it.
+
+Before all this you can try whether the APIs work. `status` names Algorand's
+network then, and shows an account with 0.000 ALGO, because the key is new:
+
+```bash
+ombre-checkpoint-signer new-key --key-file /tmp/try.key
+ombre-checkpoint-signer status --testnet --key-file /tmp/try.key \
+  --algorand-api https://testnet-api.4160.nodely.dev \
+  --algorand-api https://testnet-api.algonode.xyz \
+  --algorand-api https://testnet-api.algonode.network
+```
+
+These three belong to one operator, so they are good for a try only.
+
+## The contract
+
+One of the signers creates it, once for each list, when all five public keys are
+known. The order of the keys makes the numbers of the signers, 0 to 4:
+
+```bash
+sudo -u ombre-signer ombre-checkpoint-signer create-contract --config-file /etc/ombre-checkpoint-signer.conf \
+  --signers KEY,KEY,KEY,KEY,KEY
+```
+
+It starts with the first block, or with the last final checkpoint if there is
+one. After a theft, `--start-height` names the last good checkpoint instead. The
+command prints the line for the signer list, which a release then brings to all
+nodes. After that nobody owns the contract, and nobody can change or delete it.
+
+`src/checkpoint_signer/contract.teal` is its source, and `contract.h` beside it
+holds the same program as Algorand runs it. The signers compare it with the
+contract on Algorand every time they read it. Anybody else can compare it with
+`approval-program` in the answer of any API to `/v2/applications/APP_ID`.
+
+## What the program says
+
+It logs one line when it votes and one when it signs. A problem is logged when it
+begins, every ten minutes while it lasts, and when it is over.
+
+| Message | What it means |
+| :--- | :--- |
+| `Algorand API …: no answer` | This operator is down, or his certificate is not valid. The other two are enough. |
+| `Algorand API …: it belongs to another network` | An address of MainNet in a testnet's configuration, or the other way round. |
+| `Fewer than two Algorand APIs show contract …`, `No two Algorand APIs show the same state …` | The signer can do nothing now. The other four can. |
+| `Algorand API …: contract … has another program` | The operator lies, or the signer list names a wrong contract. |
+| `ombred is not synchronized` | It follows decisions, but does not vote. |
+| `… which ombred does not have on its main chain yet` | The others have decided on a block that your node does not know. If this lasts, your node is cut off, or the block is held back. |
+| `ombred refuses the signers' decision` | Your node is on a wrong chain, or somebody has the keys of three signers. Talk to the others. |
+| `This signer does not sign …` | It has signed another block for this height. Talk to the others. |
+| `Another key signs for the Algorand account …` | Somebody else has your key. |
+| `The Algorand account … has …` | Less than 5 ALGO are left, which is about a month. |
+
+## Keys
+
+* **Stolen, or perhaps stolen:** stop the program and tell the others. With one or
+  two stolen keys nothing can be decided against the other signers. It takes a
+  new list with new keys all the same.
+* **Lost:** the other four go on without you. The next list brings a new key.
+* **Another server:** stop the program first. Then move `signer.key` and
+  `signer.key.signed` together. The second file keeps you from signing two blocks
+  for one height.

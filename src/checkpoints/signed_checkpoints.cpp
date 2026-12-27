@@ -85,6 +85,20 @@ namespace
       crypto_core_ed25519_is_valid_point(signature.data()) == 1;
   }
 
+  //! what is wrong with the signatures in a record, or nothing
+  std::string get_fault(const cryptonote::checkpoint_record &record, const cryptonote::signer_list &list)
+  {
+    const std::string message = record.body.to_blob();
+    for (const auto &signature : record.signatures)
+    {
+      if (signature.first >= list.keys.size())
+        return "there is no signer " + std::to_string(signature.first);
+      if (!is_valid(signature.second, message, list.keys[signature.first]))
+        return "the signature of signer " + std::to_string(signature.first) + " is wrong";
+    }
+    return {};
+  }
+
   std::string to_hex(const std::string &blob)
   {
     return epee::string_tools::buff_to_hex_nodelimer(blob);
@@ -245,6 +259,14 @@ namespace cryptonote
   {
     const std::lock_guard<std::mutex> lock(m_mutex);
     return get_list(checkpoint) != NULL;
+  }
+  //---------------------------------------------------------------------------
+  bool signed_checkpoints::has_valid_signatures(const checkpoint_record &record, std::string &reason) const
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    const signer_list *list = get_list(record.body);
+    reason = list ? get_fault(record, *list) : "its signer list is not in force at its height";
+    return reason.empty();
   }
   //---------------------------------------------------------------------------
   uint64_t signed_checkpoints::get_app_id(uint64_t height) const
@@ -472,11 +494,7 @@ namespace cryptonote
             << std::to_string(record.body.list) << " is not in force there");
         continue;
       }
-      bool valid = record.signatures.size() >= list->threshold;
-      const std::string message = record.body.to_blob();
-      for (const auto &signature : record.signatures)
-        valid = valid && signature.first < list->keys.size() && is_valid(signature.second, message, list->keys[signature.first]);
-      if (!valid)
+      if (record.signatures.size() < list->threshold || !get_fault(record, *list).empty())
       {
         MWARNING("The stored checkpoint at height " << record.body.height << " does not have enough valid signatures");
         continue;

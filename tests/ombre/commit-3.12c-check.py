@@ -6,10 +6,11 @@
 # Commit 3.12c check. Standard library only; needs Python 3.15 or newer.
 # Commit 3.12c moves Ombre's regression checks and their runner, kept outside the repository until then, into
 # tests/ombre/, with cleanups in the checks of 2.3a and 3.2 to 3.11 and in utils/ombre/legacy.py. The check:
-#   1. tests/ombre holds the runner, exactly the checks that its list names, and windows-check.py, which the release
-#      workflow runs on Windows (since commit 3.21): files that compile, tracked by git as normal files;
-#   2. each of them says to run it from the source folder as tests/ombre/<its name>, and none names the folder
-#      "checks" where they were kept before;
+#   1. tests/ombre holds the runner, exactly the checks that its list names, windows-check.py, which the release
+#      workflow runs on Windows (since commit 3.21), and algorand.py, which the 3.23 check imports: files that
+#      compile, tracked by git as normal files;
+#   2. each of the programs says to run it from the source folder as tests/ombre/<its name>, and no file names the
+#      folder "checks" where they were kept before;
 #   3. no file in tests/ombre or utils/ombre names a home folder or the temporary folder of one machine;
 #   4. the cleanups: the 2.3a check names the programs in its results as they are named in the bin folder; the
 #      3.2 to 3.11 checks keep both output streams of the tests that they stop, and no except branch in a file of
@@ -36,6 +37,7 @@ MACHINE_PATH = re.compile(r"/hom[e]/[\w.-]+|/User[s]/[\w.-]+|[A-Za-z]:\\User[s]\
 # that folder as a path; not build/test-home/checks. The brackets keep this line from matching itself.
 OLD_FOLDER = re.compile(r"(?<![\w/.-])check[s]/")
 TIMEOUT_KEEPS_BOTH = 'for part in (e.stdout, e.stderr) if part)'
+MODULE = "algorand.py"                                      # the one file that is no program
 STOPPING = ("3.2", "3.3", "3.4", "3.5", "3.6", "3.7", "3.8", "3.9", "3.10", "3.11")   # checks that stop a test
 results = []
 
@@ -81,9 +83,9 @@ try:
     constants = runner_constants()
     listed = list(constants.get("CHECKS", ()))
     files = sorted(name for name in os.listdir(FOLDER) if name != "__pycache__")
-    want = sorted(listed + ["run-tests.py", "windows-check.py"])
-    check(f"{FOLDER} holds the runner, exactly the {len(listed)} checks that its list names, each once, and "
-          "windows-check.py",
+    want = sorted(listed + ["run-tests.py", "windows-check.py", MODULE])
+    check(f"{FOLDER} holds the runner, exactly the {len(listed)} checks that its list names, each once, "
+          f"windows-check.py and {MODULE}",
           constants.get("CHECKS_FOLDER") == FOLDER and files == want and len(set(listed)) == len(listed),
           f"runner's folder {constants.get('CHECKS_FOLDER')!r}; " + (f"{len(files)} files" if files == want else
           f"not listed: {sorted(set(files) - set(want))}; missing: {sorted(set(want) - set(files))}"))
@@ -104,8 +106,9 @@ try:
     check("each of them compiles", not broken, "; ".join(broken))
 
     # 2. How to run them
-    wrong = [name for name in want if f"python3.15 {FOLDER}/{name}" not in text(f"{FOLDER}/{name}")]
-    check(f"each says to run it from the source folder as python3.15 {FOLDER}/<its name>", not wrong,
+    wrong = [name for name in want if name != MODULE
+             and f"python3.15 {FOLDER}/{name}" not in text(f"{FOLDER}/{name}")]
+    check(f"each program says to run it from the source folder as python3.15 {FOLDER}/<its name>", not wrong,
           ", ".join(wrong))
     old = [f"{name}:{n}" for name in want for n, line in enumerate(text(f"{FOLDER}/{name}").splitlines(), 1)
            if OLD_FOLDER.search(line)]

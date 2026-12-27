@@ -39,6 +39,7 @@ set(unit_tests_sources
   bulletproofs_plus.cpp
   canonical_amounts.cpp
   chacha.cpp
+  checkpoint_signer.cpp
   checkpoints.cpp
   command_line.cpp
   crypto.cpp
@@ -130,6 +131,7 @@ target_link_libraries(unit_tests
     serialization
     wallet
     p2p
+    signer
     version
     ${Boost_CHRONO_LIBRARY}
     ${Boost_THREAD_LIBRARY}

@@ -184,6 +184,14 @@ namespace cryptonote
     bool is_in_force(const signed_checkpoint &checkpoint) const;
 
     /**
+     * @brief whether all signatures in a record are valid, under the list that is in force at its height
+     *
+     * @param record may be without signatures
+     * @param reason gets what is wrong with the first one that is not
+     */
+    bool has_valid_signatures(const checkpoint_record &record, std::string &reason) const;
+
+    /**
      * @brief the contract that decides at a height
      *
      * @return its app ID, 0 if no list is in force

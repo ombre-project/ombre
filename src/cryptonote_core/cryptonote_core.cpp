@@ -763,7 +763,7 @@ namespace cryptonote
       m_blockchain_storage.get_db().drop_alt_blocks();
 
     // Ombre: the last final signed checkpoint counts from the start, before any peer can offer another chain
-    if (!signer_lists.empty())
+    if (!signer_lists.empty() && !m_blockchain_storage.get_db().is_read_only())
     {
       for (const signed_checkpoint &checkpoint : m_blockchain_storage.get_signed_checkpoints().load(signed_checkpoints_path))
       {

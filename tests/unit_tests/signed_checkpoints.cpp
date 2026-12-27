@@ -619,6 +619,31 @@ TEST_F(signed_checkpoints_test, own_signer)
   EXPECT_EQ(points.add(make_record(make_checkpoint(100), {2}, 1).to_blob(), tip, now, true).what, verdict::wrong_signature);
 }
 
+TEST_F(signed_checkpoints_test, all_signatures_of_a_record)
+{
+  const auto fault = [this](const checkpoint_record &record) {
+    std::string reason = "?";
+    const bool valid = points.has_valid_signatures(record, reason);
+    EXPECT_EQ(valid, reason.empty());
+    return reason;
+  };
+  EXPECT_EQ(fault(make_record(make_checkpoint(100), {})), "");
+  EXPECT_EQ(fault(make_record(make_checkpoint(100), {2})), "");
+  checkpoint_record record = make_record(make_checkpoint(100), {0, 1, 2, 3, 4});
+  EXPECT_EQ(fault(record), "");
+  record.signatures[3][40] ^= 1;
+  EXPECT_EQ(fault(record), "the signature of signer 3 is wrong");
+  record.signatures.erase(3);
+  EXPECT_EQ(fault(record), "");
+  record.signatures[5] = sign(record.body, 5);
+  EXPECT_EQ(fault(record), "there is no signer 5");
+  EXPECT_EQ(fault(make_record(make_checkpoint(100, 1, 2), {0, 1, 2})), "its signer list is not in force at its height");
+
+  // it only looks, and keeps nothing
+  EXPECT_TRUE(points.find(make_checkpoint(100)).signatures.empty());
+  EXPECT_EQ(points.get_last(), 0u);
+}
+
 TEST_F(signed_checkpoints_test, final_pending_and_refused)
 {
   const signed_checkpoint a = make_checkpoint(100), b = make_checkpoint(105), c = make_checkpoint(110);

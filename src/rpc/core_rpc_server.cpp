@@ -3054,17 +3054,18 @@ namespace cryptonote
       error_resp.message = "The signer list of this checkpoint is not in force at its height";
       return false;
     }
-
-    // A signer signs what its own node holds as final, and nothing else
-    const checkpoint_state state = m_core.follow_signed_checkpoint(record.body);
     std::string reason;
-    if (state == checkpoint_state::final && !record.signatures.empty() &&
-        m_core.handle_checkpoint(blob, boost::uuids::nil_uuid(), reason) == signed_checkpoints::verdict::wrong_signature)
+    if (!checkpoints.has_valid_signatures(record, reason))
     {
       error_resp.code = CORE_RPC_ERROR_CODE_WRONG_PARAM;
       error_resp.message = "Wrong signature: " + reason;
       return false;
     }
+
+    // A signer signs what its own node holds as final, and nothing else
+    const checkpoint_state state = m_core.follow_signed_checkpoint(record.body);
+    if (state == checkpoint_state::final && !record.signatures.empty())
+      m_core.handle_checkpoint(blob, boost::uuids::nil_uuid(), reason);
     res.state = to_string(state);
     res.signatures = checkpoints.find(record.body).signatures.size();
     res.status = CORE_RPC_STATUS_OK;

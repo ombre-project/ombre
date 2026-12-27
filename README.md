@@ -229,7 +229,7 @@ cmake --build build/release -j4
 
 *(On macOS with Homebrew's OpenSSL 4 `unbound` formula, build `unbound` against `openssl@3` if CMake reports OpenSSL header or linker conflicts.)*
 
-All 14 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet-cli`, `ombre-wallet-rpc`, `ombre-gen-ssl-cert`, `ombre-gen-trusted-multisig`, and the 9 `ombre-blockchain-*` utilities.
+All 15 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet-cli`, `ombre-wallet-rpc`, `ombre-checkpoint-signer` (for the [five checkpoint signers](docs/CHECKPOINT_SIGNER.md) only), `ombre-gen-ssl-cert`, `ombre-gen-trusted-multisig`, and the 9 `ombre-blockchain-*` utilities.
 
 ---
 

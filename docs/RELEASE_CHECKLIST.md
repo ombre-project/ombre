@@ -87,7 +87,8 @@ ombre-macos-arm64-v2.0.0-p2.tar.xz
 ```
 
 * [ ] Download the files of the draft, and run `sha256sum -c SHA256SUMS`.
-* [ ] `./ombred --version` from the Linux archive says the name of the tag.
+* [ ] `./ombred --version` from the Linux archive says the name of the tag. Only
+      the Linux archives hold `ombre-checkpoint-signer`, too.
 * [ ] Publish the draft.
 
 ## 6. GPG Signature and SourceForge FRS Upload
