@@ -82,6 +82,17 @@ int pthread_cond_timedwait(pthread_cond_t *restrict condition, pthread_mutex_t *
   const struct timespec time = real(until);
   return wait(condition, mutex, &time);
 }
+
+int pthread_cond_clockwait(pthread_cond_t *restrict condition, pthread_mutex_t *restrict mutex, clockid_t clock, const struct timespec *restrict until)
+{
+  int (*const wait)(pthread_cond_t*, pthread_mutex_t*, clockid_t, const struct timespec*) = dlsym(RTLD_NEXT, "pthread_cond_clockwait");
+  if (clock == CLOCK_REALTIME)
+  {
+    const struct timespec time = real(until);
+    return wait(condition, mutex, clock, &time);
+  }
+  return wait(condition, mutex, clock, until);
+}
 """
 folder = None
 

@@ -53,18 +53,27 @@ SIGNERS = (
     "94a1915cf80170e47b33c86a1178cf47e54db6d8091c8003d8cacf1f79960bdc",
     "a23519252359c5e06748227223bbb40fc981ddf43b0a6a060c5f1522bc8149c2",
 )
-SEED_1, SEED_2 = ("23.238.3.237", 29743), ("135.126.222.221", 29743)
+SEEDS_LIST = (
+    ("23.238.3.237", 29743),
+    ("135.126.222.221", 29743),
+    ("154.12.117.198", 29743),
+    ("185.209.222.27", 29743),
+)
 # file: what the commit puts there, once
 CHANGES = {
     CONFIG: (f"    uint64_t const LAUNCH_TIMESTAMP = {LAUNCH}; // 2027-01-03 10:00 UTC\n",),
     SEEDS: (
-        "    if (m_nettype == cryptonote::TESTNET)\n      return {\"%s:%d\", \"%s:%d\"};\n" % (*SEED_1, *SEED_2),
+        "    if (m_nettype == cryptonote::TESTNET)\n      return {%s};\n" % ", ".join(f'"{host}:{port}"' for host, port in SEEDS_LIST),
         "      zone.m_peerlist.append_with_peer_gray(seed);\n",
     ),
     CHAIN_RULES: ("  else if (!offline && !m_db->is_read_only() && m_db->height() > OMBRE_LAUNCH_HEIGHT &&\n",),
     LISTS: ("    if (nettype == TESTNET)\n", f'"1:0:{APP}:3:"\n', *(f'"{key}{"," if i < 4 else ""}"' for i, key in enumerate(SIGNERS))),
     ANSWERS: ("  bool get_common_state(const std::vector<contract_state> &shown, contract_state &state)\n",),
-    API: ("    if (get_common_state(states, state))\n", "      if (rounds.size() == 2 && rounds[1] - rounds[0] > ROUNDS_BEFORE)\n"),
+    API: (
+        "    if (get_common_state(states, state))\n",
+        "      if (states.size() >= OPERATORS)\n",
+        "      if (rounds.size() == 2 && rounds[1] - rounds[0] > ROUNDS_BEFORE)\n",
+    ),
     LOGIC: ("    if (round >= 3 * BLOCKS && std::max(state.latest.height, list.first_height) <= round - 3 * BLOCKS)\n",),
 }
 P2P, RPC, API_PORT, PROXY = 28500, 28540, 28600, 28700  # first ports
@@ -404,45 +413,47 @@ try:
     check("it starts again with block 1", first.height() == 2)
     first.stop()
 
-    # 5. The launch. `one` and `two` have the seeds' addresses for everybody who asks the SOCKS server.
-    one, two, new, late = (Node(name) for name in ("seed-1", "seed-2", "new", "late"))
+    # 5. The launch. The seed nodes have the compiled seeds' addresses for everybody who asks the SOCKS server.
+    one, two, three, four, new, late = (Node(name) for name in ("seed-1", "seed-2", "seed-3", "seed-4", "new", "late"))
+    seed_nodes = (one, two, three, four)
     socks = Socks(PROXY)
     servers.append(socks)
-    socks.leads = {SEED_1: one, SEED_2: two}
+    socks.leads = dict(zip(SEEDS_LIST, seed_nodes))
     online = "--proxy", f"127.0.0.1:{PROXY}", "--max-connections-per-ip", "20"
     start = LAUNCH - 45
     began = time.monotonic()
-    for node in (one, two, new):
+    for node in (*seed_nodes, new):
         node.start(*online, at=start + time.monotonic() - began)
 
     def connected(*some):
         return all((i := n.info())["synchronized"] and i["incoming_connections_count"] + i["outgoing_connections_count"] for n in some)
 
-    ok = until(lambda: connected(one, two, new), 90)
+    ok = until(lambda: connected(*seed_nodes, new), 90)
     wanted = set(socks.wanted)
-    check("the two seeds find each other, and a new node finds them, with nothing but the addresses in the program", ok, places(wanted))
-    check("they ask for no other address", wanted == {SEED_1, SEED_2}, places(wanted - {SEED_1, SEED_2}))
+    check("the four seeds find each other, and a new node finds them, with nothing but the addresses in the program", ok, places(wanted))
+    check("they ask for no other address", bool(wanted) and wanted <= set(SEEDS_LIST), places(wanted - set(SEEDS_LIST)))
     time.sleep(max(0, 46 - (time.monotonic() - began)))
     now = start + time.monotonic() - began
     code, output = block1("submit", "--network", "testnet", "--block", block, "--daemon", f"127.0.0.1:{one.port}", at=now)
-    ok = code == 0 and until(lambda: all(n.height() == 2 for n in (one, two, new)), 60)
-    ok = ok and all(n.block(1)["miner_tx_hash"] == CLAIMS_HASH for n in (one, two, new))
+    ok = code == 0 and until(lambda: all(n.height() == 2 for n in (*seed_nodes, new)), 60)
+    ok = ok and all(n.block(1)["miner_tx_hash"] == CLAIMS_HASH for n in (*seed_nodes, new))
     check("at the launch, block1.py sends block 1 to one of them, and all have it", ok, output.strip().rpartition("\n")[2])
     for _ in range(12):
         new.rpc("submit_block", [new.template()])
     top = new.block(13)
-    ok = until(lambda: all(n.height() == 14 for n in (one, two, new)), 60) and all(n.block(13)["hash"] == top["hash"] for n in (one, two))
+    ok = until(lambda: all(n.height() == 14 for n in (*seed_nodes, new)), 60) and all(n.block(13)["hash"] == top["hash"] for n in seed_nodes)
     ok = ok and new.block(2)["timestamp"] >= LAUNCH
     check("then mining begins, and all follow", ok, f"block 2 is {new.block(2)['timestamp'] - LAUNCH} s after the launch")
 
     # 6. Only one seed is there. Then its database gets a block 2 that is older, as in a private testnet.
-    del socks.leads[SEED_2]
-    two.stop()
-    new.stop()
+    for addr in SEEDS_LIST[1:]:
+        del socks.leads[addr]
+    for node in (two, three, four, new):
+        node.stop()
     socks.wanted.clear()
     late.start(*online, at=start + time.monotonic() - began)
     ok = until(lambda: late.height() == 14 and connected(late), 120)
-    check("a new node gets the chain from one seed, too, when the other is down", ok, f"height {late.height()}, it has tried {places(socks.wanted)}")
+    check("a new node gets the chain from one seed, too, when the others are down", ok, f"height {late.height()}, it has tried {places(socks.wanted)}")
 
     late.stop()
     path = f"{late.dir}/testnet/lmdb/data.mdb"

@@ -769,7 +769,7 @@ namespace nodetool
   std::set<std::string> node_server<t_payload_net_handler>::get_ip_seed_nodes() const
   {
     if (m_nettype == cryptonote::TESTNET)
-      return {"23.238.3.237:29743", "135.126.222.221:29743"};
+      return {"23.238.3.237:29743", "135.126.222.221:29743", "154.12.117.198:29743", "185.209.222.27:29743"};
     // Ombre: no seed nodes yet (Monero's are removed); Ombre's are added here before launch
     return {};
   }

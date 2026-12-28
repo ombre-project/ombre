@@ -9,7 +9,7 @@ beginning one day.
 | Programs | `v2.0.0-p3` or newer, with the option `--testnet` |
 | Start | 2027-01-03 10:00:00 UTC, which is Unix time `1798970400` |
 | Ports | `29743` for other nodes, `29744` for wallets and miners, `29745` for ZMQ |
-| Seed nodes | `23.238.3.237:29743` and `135.126.222.221:29743`; `ombred` knows them |
+| Seed nodes | `23.238.3.237:29743`, `135.126.222.221:29743`, `154.12.117.198:29743` and `185.209.222.27:29743`; `ombred` knows them |
 | Genesis block | `d482cf7fd283590e41da304e6b5c539be31449a59e1c8dcdbf44287eb87f0a1b` |
 | Addresses | begin with `F`, subaddresses with `G` |
 | Checkpoint signers | five, and contract `782320480` on Algorand's TestNet |
@@ -68,7 +68,7 @@ too.
    log-level=0
    checkpoint-signer=1
    keep-alt-blocks=1
-   add-priority-node=<ADDRESS_OF_THE_OTHER_SERVER>:29743
+   add-priority-node=<ADDRESS_OF_ANOTHER_SEED_SERVER>:29743
    ```
 
 2. For each signer on this server a file `/etc/ombre-checkpoint-signer-N.conf`
@@ -82,19 +82,22 @@ too.
    algorand-api=<THE_THIRD_OPERATOR>
    ```
 
+   If an operator expects an API key header, place it after a space with no
+   quotes in the config file, e.g. `algorand-api=https://host/path X-API-Key: KEY`.
    Five signers ask each operator about 5,000 times a day.
 
-3. `utils/systemd/ombre-checkpoint-signer@.service` runs them. For signers 0, 1
-   and 2, after `ombre-checkpoint-signer status` finds nothing wrong with any of
-   them:
+3. `utils/systemd/ombre-checkpoint-signer@.service` runs them. For example, on
+   the server holding signers 0 and 1, after `ombre-checkpoint-signer status`
+   finds nothing wrong with any of them:
 
    ```bash
-   sudo systemctl enable --now ombre-checkpoint-signer@0 ombre-checkpoint-signer@1 ombre-checkpoint-signer@2
+   sudo systemctl enable --now ombre-checkpoint-signer@0 ombre-checkpoint-signer@1
    ```
 
-   It takes three signers to settle a block. If three are on one server and two
-   on the other, checkpoints stop while the first one is down. The chain goes on
-   without them.
+   It takes three signers to settle a block. Across four servers (two signers on
+   one server and one on each of the other three), losing any single server
+   still leaves at least three signers online. If fewer than three are up,
+   checkpoints stop and the chain goes on without them.
 
 ### The launch
 

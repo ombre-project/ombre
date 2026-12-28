@@ -247,6 +247,8 @@ namespace checkpoint_signer
     {
       m_disagreements = 0;
       m_troubles.clear("operators");
+      if (states.size() >= OPERATORS)
+        m_troubles.clear("rounds");
       return true;
     }
     if (states.size() < 2)
