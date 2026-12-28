@@ -3,7 +3,7 @@
 Copyright (c) 2018-2026, The Ombre Project
 Copyright (c) 2014-2026, The Monero Project
 
-> **Status:** In development — no public mainnet or testnet is running yet. Mainnet currently has no seed nodes and uses a year-2100 launch placeholder, so no block after Block 1 can be mined on mainnet until launch. Public testnet is planned for Phase 5; the mainnet node, wallet, and mining commands below apply after launch.
+> **Status:** In development. The public testnet starts on **3 January 2027 at 10:00 UTC**: `ombred --testnet` joins it, and one person runs all five of its checkpoint signers. See [docs/TESTNET.md](docs/TESTNET.md). There is no public mainnet yet: it has no seed nodes and uses a year-2100 launch placeholder, so no block after Block 1 can be mined on mainnet until launch. The mainnet node, wallet, and mining commands below apply after launch.
 
 **Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5` and twenty-one later fixes.
 
@@ -235,7 +235,7 @@ All 15 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet
 
 ## Running a Node, Wallet, and Solo Mining
 
-*(Mainnet commands below apply once mainnet launches; see the status note at the top of this file.)*
+*(Mainnet commands below apply once mainnet launches; see the status note at the top of this file. For testnet see [docs/TESTNET.md](docs/TESTNET.md).)*
 
 ### Hardware & Operational Requirements
 

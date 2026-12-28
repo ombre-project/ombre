@@ -385,6 +385,7 @@ namespace
       else
         std::cout << "no vote since then" << std::endl;
     }
+    me.check_progress(*list, state, signer::get_round(info.top), clock::now());
     return good && number < list->keys.size() && all.complaints.empty() ? 0 : 1;
   }
 

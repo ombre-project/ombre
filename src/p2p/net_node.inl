@@ -768,6 +768,8 @@ namespace nodetool
   template<class t_payload_net_handler>
   std::set<std::string> node_server<t_payload_net_handler>::get_ip_seed_nodes() const
   {
+    if (m_nettype == cryptonote::TESTNET)
+      return {"23.238.3.237:29743", "135.126.222.221:29743"};
     // Ombre: no seed nodes yet (Monero's are removed); Ombre's are added here before launch
     return {};
   }
@@ -1129,6 +1131,7 @@ namespace nodetool
         LOG_DEBUG_CC(context, " COMMAND_HANDSHAKE INVOKED OK");
       }else
       {
+        pi = rsp.node_data.peer_id;
         LOG_DEBUG_CC(context, " COMMAND_HANDSHAKE(AND CLOSE) INVOKED OK");
       }
       context_ = context;
@@ -1341,6 +1344,12 @@ namespace nodetool
     if(just_take_peerlist)
     {
       zone.m_net_server.get_config_object().close(con->m_connection_id, false);
+      // Its list may be empty: in a small network a seed may be the only peer that can be reached
+      peerlist_entry seed{};
+      seed.adr = na;
+      seed.id = pi;
+      seed.last_seen = time(nullptr);
+      zone.m_peerlist.append_with_peer_gray(seed);
       LOG_DEBUG_CC(*con, "CONNECTION HANDSHAKED OK AND CLOSED.");
       return true;
     }

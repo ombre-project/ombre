@@ -308,8 +308,16 @@ TEST(signed_checkpoints, possible_lists)
   EXPECT_TRUE(points.init(TESTNET, {list}));
 
   // the ones that are compiled in
-  for (const network_type nettype : {MAINNET, TESTNET, STAGENET, FAKECHAIN})
-    EXPECT_TRUE(points.init(nettype, signed_checkpoints::get_lists(nettype)));
+  for (const network_type nettype : {MAINNET, STAGENET, FAKECHAIN})
+    EXPECT_TRUE(signed_checkpoints::get_lists(nettype).empty());
+  const std::vector<signer_list> lists = signed_checkpoints::get_lists(TESTNET);
+  ASSERT_EQ(lists.size(), 1u);
+  EXPECT_EQ(lists[0].number, 1);
+  EXPECT_EQ(lists[0].threshold, 3); // of five, as the contract has it
+  EXPECT_EQ(lists[0].keys.size(), 5u);
+  ASSERT_TRUE(points.init(TESTNET, lists));
+  EXPECT_EQ(points.get_app_id(0), 782320480);
+  EXPECT_EQ(points.get_app_id(1000000), 782320480);
 }
 
 TEST(signed_checkpoints, lists_in_force)

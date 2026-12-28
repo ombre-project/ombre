@@ -5,8 +5,8 @@
 # ///
 # Commit 3.22 check. Standard library only; needs Python 3.15 or newer.
 # Commit 3.22 brings the node's part of the signed checkpoints that docs/SIGNED_CHECKPOINTS.md specifies: five signers
-# agree on a block every five blocks, and with three signatures no ombred undoes it any more. There is no list of signers
-# yet, so ombred does nothing with it on the real networks; --regtest takes a list of test keys from the command line.
+# agree on a block every five blocks, and with three signatures no ombred undoes it any more. --regtest takes a list of
+# test keys from the command line. The first list of a real network, testnet's, has come with commit 3.24.
 # The check:
 #   1. source: the changes are in place, and the programs are built after them;
 #   2. the unit tests and the core tests of the commit pass;
@@ -48,7 +48,7 @@ CORE_FILES = CLASS, CHAIN, "tests/core_tests/signed_checkpoints.cpp"
 # file: what the commit puts there, once
 CHANGES = {
     CLASS: (
-        "  std::vector<signer_list> signed_checkpoints::get_lists(network_type nettype)\n  {\n    return {};\n  }\n",
+        "  std::vector<signer_list> signed_checkpoints::get_lists(network_type nettype)\n",
         "    if (body.height <= m_seen)\n",
         "      if (!is_valid(signature.second, message, list->keys[signature.first]))\n",
     ),

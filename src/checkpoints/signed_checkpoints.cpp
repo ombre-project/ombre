@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 #include <boost/algorithm/string.hpp>
 #include <sodium/core.h>
 #include <sodium/crypto_core_ed25519.h>
@@ -210,11 +211,24 @@ namespace cryptonote
   {
   }
   //---------------------------------------------------------------------------
-  // There is no list yet, so signed checkpoints do nothing. A release that brings a list changes only this function. The
+  // Where there is no list yet, signed checkpoints do nothing. A release that brings a list changes only this function. The
   // lists stay here when newer ones follow: the old list ends where the new one begins.
   std::vector<signer_list> signed_checkpoints::get_lists(network_type nettype)
   {
-    return {};
+    std::vector<std::string> texts; // as `ombre-checkpoint-signer create-contract` prints them
+    if (nettype == TESTNET)
+      texts = {"1:0:782320480:3:"
+          "6293bb2d26f8c2578ea6c28da86370112400f9a610b6fc3d4ace9c52021859e0,"
+          "f5dba4107818526723a32b52e0186f23847c13ab7f8ddcb8b87ed0d03f9df29d,"
+          "3b1ef6db6ab525e81205eb58b41fcca1ac40168ba4b23de562eeeda648fda38f,"
+          "94a1915cf80170e47b33c86a1178cf47e54db6d8091c8003d8cacf1f79960bdc,"
+          "a23519252359c5e06748227223bbb40fc981ddf43b0a6a060c5f1522bc8149c2"};
+
+    std::vector<signer_list> lists(texts.size());
+    for (size_t i = 0; i < texts.size(); ++i)
+      if (!signer_list::from_string(texts[i], lists[i]))
+        throw std::logic_error("Wrong format of a signer list: " + texts[i]);
+    return lists;
   }
   //---------------------------------------------------------------------------
   bool signed_checkpoints::init(network_type nettype, std::vector<signer_list> lists)

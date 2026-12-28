@@ -5,8 +5,9 @@ undoes it any more. [SIGNED_CHECKPOINTS.md](SIGNED_CHECKPOINTS.md) specifies
 this. This page is for those five. Nobody else needs `ombre-checkpoint-signer`:
 every `ombred` checks the signatures by itself, and never contacts Algorand.
 
-**There is no list of signers yet**, neither for mainnet nor for testnet. A
-release will bring the first one.
+Testnet has had its first list of signers since `v2.0.0-p3`, and one person runs
+all five: [TESTNET.md](TESTNET.md). **There is no list for mainnet yet.** A
+release will bring it.
 
 ## What a signer needs
 
@@ -138,11 +139,13 @@ begins, every ten minutes while it lasts, and when it is over.
 | `Algorand API …: no answer` | This operator is down, or his certificate is not valid. The other two are enough. |
 | `Algorand API …: it belongs to another network` | An address of MainNet in a testnet's configuration, or the other way round. |
 | `Fewer than two Algorand APIs show contract …`, `No two Algorand APIs show the same state …` | The signer can do nothing now. The other four can. |
+| `Only two Algorand APIs answer, and one is far behind the other …` | One of the two has stopped, or lies. This signer votes again when the third one is back. |
 | `Algorand API …: contract … has another program` | The operator lies, or the signer list names a wrong contract. |
 | `ombred is not synchronized` | It follows decisions, but does not vote. |
 | `… which ombred does not have on its main chain yet` | The others have decided on a block that your node does not know. If this lasts, your node is cut off, or the block is held back. |
 | `ombred refuses the signers' decision` | Your node is on a wrong chain, or somebody has the keys of three signers. Talk to the others. |
 | `This signer does not sign …` | It has signed another block for this height. Talk to the others. |
+| `The signers have not decided on any block since height …` | For ten blocks or more, fewer than three have voted for the same block. Look into the other signers' logs. |
 | `Another key signs for the Algorand account …` | Somebody else has your key. |
 | `The Algorand account … has …` | Less than 5 ALGO are left, which is about a month. |
 

@@ -203,6 +203,13 @@ namespace checkpoint_signer
     //! the checkpoint that the contract has decided on last, if it has, and if the list of this contract is in force there
     boost::optional<cryptonote::signed_checkpoint> get_decision(const cryptonote::signer_list &list, const contract_state &state) const;
 
+    /**
+     * @brief says so if the contract has settled nothing for two heights
+     *
+     * @param round the height that is to be settled now
+     */
+    void check_progress(const cryptonote::signer_list &list, const contract_state &state, uint64_t round, clock::time_point now) const;
+
   private:
     void read_contract(const cryptonote::signer_list &list, clock::time_point now);
     void follow(const cryptonote::signer_list &list, size_t number, const cryptonote::signed_checkpoint &decision, const node::info &info, clock::time_point now);

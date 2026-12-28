@@ -355,6 +355,14 @@ bool Blockchain::init(BlockchainDB* db, const network_type nettype, bool offline
     add_new_block(bl, bvc);
     CHECK_AND_ASSERT_MES(!bvc.m_verifivation_failed, false, "Failed to add genesis block to blockchain");
   }
+  // Ombre: a private testnet, for example. The other nodes refuse such blocks, and would block this node for a day.
+  else if (!offline && !m_db->is_read_only() && m_db->height() > OMBRE_LAUNCH_HEIGHT &&
+      !check_block_launch_time(m_db->get_block_from_height(OMBRE_LAUNCH_HEIGHT), OMBRE_LAUNCH_HEIGHT))
+  {
+    MERROR("The blocks in this folder are from before the launch of the network, so no other node takes them. "
+      "Delete the folder, or name another one with --data-dir. Only with --offline this node can go on with them.");
+    return false;
+  }
   // TODO: if blockchain load successful, verify blockchain against both
   //       hard-coded and runtime-loaded (and enforced) checkpoints.
   else

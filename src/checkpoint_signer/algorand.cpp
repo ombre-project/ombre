@@ -29,6 +29,7 @@
 #include "algorand.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -400,6 +401,26 @@ namespace checkpoint_signer
     state = found;
     error.clear();
     return true;
+  }
+  //---------------------------------------------------------------------------
+  bool get_common_state(const std::vector<contract_state> &shown, contract_state &state)
+  {
+    for (const contract_state &one : shown)
+    {
+      std::vector<contract_state> same;
+      std::copy_if(shown.begin(), shown.end(), std::back_inserter(same),
+        [&one](const contract_state &other) { return other.latest == one.latest && other.before == one.before; });
+      if (same.size() < 2)
+        continue;
+
+      state = {one.latest, one.before, std::vector<block_ref>(CONTRACT_SIGNERS, {0, crypto::null_hash})};
+      for (size_t i = 0; i < CONTRACT_SIGNERS; ++i)
+        for (const contract_state &first : same)
+          if (std::count_if(same.begin(), same.end(), [&first, i](const contract_state &second) { return second.votes[i] == first.votes[i]; }) >= 2)
+            state.votes[i] = first.votes[i];
+      return true;
+    }
+    return false;
   }
   //---------------------------------------------------------------------------
   bool read_params(const std::string &json, transaction_params &params)

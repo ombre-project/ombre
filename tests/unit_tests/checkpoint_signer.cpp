@@ -256,6 +256,56 @@ TEST(checkpoint_signer, reads_the_contract)
   }
 }
 
+TEST(checkpoint_signer, what_two_operators_show)
+{
+  const block_ref none{0, crypto::null_hash}, vote{10, make_hash(0xbb)}, other{10, make_hash(0xcc)};
+  const contract_state real{{5, make_hash(0xaa)}, {0, make_hash(0x33)}, {none, vote, none, vote, none}};
+  contract_state lie = real, older = real, forged = real, state;
+  lie.votes = {vote, none, other, other, vote};
+  older.latest = real.before;
+  older.before = none;
+  forged.before.hash = make_hash(0xee);
+  const auto is = [&state](const contract_state &expected) { return state.latest == expected.latest && state.before == expected.before && state.votes == expected.votes; };
+
+  EXPECT_FALSE(get_common_state({}, state));
+  EXPECT_FALSE(get_common_state({real}, state));
+  EXPECT_FALSE(get_common_state({real, older}, state));
+  EXPECT_FALSE(get_common_state({real, forged}, state));
+  EXPECT_FALSE(get_common_state({forged, older, real}, state));
+  ASSERT_TRUE(get_common_state({real, real}, state));
+  EXPECT_TRUE(is(real));
+  ASSERT_TRUE(get_common_state({real, real, real}, state));
+  EXPECT_TRUE(is(real));
+
+  // with two others he can neither show votes that are not there, nor hide any, wherever he stands
+  for (const std::vector<contract_state> &shown : {std::vector<contract_state>{lie, real, real}, {real, lie, real}, {real, real, lie}})
+  {
+    ASSERT_TRUE(get_common_state(shown, state));
+    EXPECT_TRUE(is(real));
+  }
+  // with only one other, just those votes count that both show; his own then goes out again, and that is all
+  contract_state both = real;
+  both.votes.assign(5, none);
+  for (const std::vector<contract_state> &shown : {std::vector<contract_state>{lie, real}, {real, lie}, {lie, older, real}, {real, older, lie}})
+  {
+    ASSERT_TRUE(get_common_state(shown, state));
+    EXPECT_TRUE(is(both));
+  }
+  // one who has not seen the last decision has no say in the votes
+  older.votes = lie.votes;
+  for (const std::vector<contract_state> &shown : {std::vector<contract_state>{older, real, real}, {real, older, real}, {real, real, older}})
+  {
+    ASSERT_TRUE(get_common_state(shown, state));
+    EXPECT_TRUE(is(real));
+  }
+  // three with three different votes of the same signer
+  contract_state third = real;
+  third.votes[1] = {5, make_hash(0xdd)};
+  ASSERT_TRUE(get_common_state({real, lie, third}, state));
+  EXPECT_TRUE(state.votes[1] == none);
+  EXPECT_TRUE(state.votes[3] == vote);
+}
+
 TEST(checkpoint_signer, reads_other_answers)
 {
   transaction_params params;
@@ -651,6 +701,37 @@ TEST(checkpoint_signer, it_takes_three_signers)
   EXPECT_EQ(two.algorand.count_votes(), 10); // one for each height, as they go on
   EXPECT_TRUE(two.members[0]->m_signed.empty());
   EXPECT_EQ(two.members[0]->m_submitted, 0);
+}
+
+TEST(checkpoint_signer, says_that_nothing_is_decided)
+{
+  network net(2);
+  net.mine(19);
+  net.wait(100);
+  EXPECT_TRUE(net.members[0]->m_troubles.empty()); // height 10 is to be settled, and only height 5 has been left out
+  net.mine(1);
+  net.wait(100);
+  EXPECT_FALSE(net.members[0]->m_troubles.empty());
+  EXPECT_FALSE(net.members[1]->m_troubles.empty());
+  // with a third signer everything goes on
+  net.members.emplace_back(new member(net.algorand, 2));
+  net.members[2]->m_chain = net.members[0]->m_chain;
+  net.wait(100);
+  EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{15}));
+  for (const auto &one : net.members)
+    EXPECT_TRUE(one->m_troubles.empty());
+
+  // the contract of a new list has been waiting for its first height, and that is no trouble
+  network list(5, {make_list(), make_list(2, 100, 6000)});
+  list.mine(104);
+  list.wait(100);
+  list.mine(1);
+  list.wait(2);
+  EXPECT_EQ(list.algorand.contracts.at(6000).latest.height, 0u);
+  for (const auto &one : list.members)
+    EXPECT_TRUE(one->m_troubles.empty());
+  list.wait(100);
+  EXPECT_EQ(list.algorand.contracts.at(6000).latest.height, 100u);
 }
 
 TEST(checkpoint_signer, votes_only_when_it_makes_sense)

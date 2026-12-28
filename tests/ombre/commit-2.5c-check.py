@@ -3,7 +3,7 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 2.5c check. Standard library only; needs Python 3.15 or newer.
+# Commit 2.5c check. Standard library only; needs Python 3.15 or newer. Its clock is ahead of testnet's launch (clock.py).
 # tx_sanity_check, run by wallets before they send a transaction and by the daemon's send_raw_transaction, keeps all
 # its rules except one for the chain's first 5,760 blocks (4 days): a ring's median member need not be among the
 # newest 40% of RingCT outputs. The check builds launch-like conditions on testnet (--fixed-difficulty 1, so a block
@@ -30,6 +30,8 @@ TOOL = "utils/ombre/block1.py"
 if not os.path.exists(TOOL):
     sys.exit(f"{TOOL} not found: run this from the Ombre source folder, at commit 2.5b or later")
 sys.dont_write_bytecode = True                            # no __pycache__ in the source folder
+import clock                                              # tests/ombre/clock.py
+clock.after_launch()
 _spec = importlib.util.spec_from_file_location("block1", TOOL)
 b1 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(b1)

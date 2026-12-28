@@ -20,6 +20,9 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
       secret until it is sent at `LAUNCH_TIMESTAMP` with `block1.py submit`.
       The secret is published once the nodes have block 1. The steps are at
       the top of `utils/ombre/block1.py`.
+* [ ] Mainnet's seed nodes in `src/p2p/net_node.inl` (`get_ip_seed_nodes`), and
+      its first signer list in `src/checkpoints/signed_checkpoints.cpp`
+      (`get_lists`). Testnet's are there, and `docs/TESTNET.md` describes them.
 
 ## 2. Full Test Suite Gate (All Suites Passing)
 

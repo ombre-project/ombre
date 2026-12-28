@@ -137,6 +137,9 @@ namespace checkpoint_signer
     template<typename T, typename F>
     std::vector<T> ask(const std::string &path, F read);
 
+    //! two of them are not enough now, so the one who has a pause is asked, too
+    void end_pauses();
+
     std::vector<std::unique_ptr<api_operator>> m_operators;
     const signer_key_pair &m_key;
     const crypto::hash m_genesis_hash;

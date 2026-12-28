@@ -50,11 +50,11 @@ namespace
     return host == "127.0.0.1" || host == "::1" || boost::iequals(host, "localhost");
   }
 
-  // The one in the middle. With three answers no single operator can move it as he likes; of two it is the lower one.
-  uint64_t get_middle(std::vector<uint64_t> values)
+  // The one in the middle. With three answers no single operator can move it as he likes.
+  uint64_t get_middle(std::vector<uint64_t> values, bool higher_of_two)
   {
     std::sort(values.begin(), values.end());
-    return values[(values.size() - 1) / 2];
+    return values[(values.size() - (higher_of_two ? 0 : 1)) / 2];
   }
 }
 
@@ -243,18 +243,11 @@ namespace checkpoint_signer
   {
     const std::vector<contract_state> states = ask<contract_state>("/v2/applications/" + std::to_string(list.app_id),
       [&list](const std::string &json, contract_state &value, std::string &error) { return read_contract(json, list, value, error); });
-    for (size_t i = 0; i < states.size(); ++i)
+    if (get_common_state(states, state))
     {
-      for (size_t j = i + 1; j < states.size(); ++j)
-      {
-        if (states[i].latest == states[j].latest && states[i].before == states[j].before)
-        {
-          state = states[i];
-          m_disagreements = 0;
-          m_troubles.clear("operators");
-          return true;
-        }
-      }
+      m_disagreements = 0;
+      m_troubles.clear("operators");
+      return true;
     }
     if (states.size() < 2)
       m_troubles.set("operators", "Fewer than two Algorand APIs show contract " + std::to_string(list.app_id) + ", so nothing can be done", clock::now());
@@ -262,10 +255,14 @@ namespace checkpoint_signer
       m_troubles.set("operators", "No two Algorand APIs show the same state of contract " + std::to_string(list.app_id) + ", so nothing can be done", clock::now());
     else
       return false; // it is normal that one of them sees a new decision some seconds before the others
-    // now the one who has a pause is needed, too
+    end_pauses();
+    return false;
+  }
+  //---------------------------------------------------------------------------
+  void algorand::end_pauses()
+  {
     for (const auto &api : m_operators)
       api->end_pause();
-    return false;
   }
   //---------------------------------------------------------------------------
   bool algorand::get_params(transaction_params &params)
@@ -290,11 +287,21 @@ namespace checkpoint_signer
           min_fees.push_back(other.min_fee);
         }
       }
-      if (rounds.size() >= 2)
+      if (rounds.size() < 2)
+        continue;
+
+      // If there are two, one of them may name a round or a fee with which nobody else takes the vote. So their rounds have
+      // to be near each other, which makes the vote good for both, and the higher fee counts.
+      std::sort(rounds.begin(), rounds.end());
+      if (rounds.size() == 2 && rounds[1] - rounds[0] > ROUNDS_BEFORE)
       {
-        params = {one.genesis_id, one.genesis_hash, get_middle(rounds), get_middle(fees), get_middle(min_fees)};
-        return true;
+        m_troubles.set("rounds", "Only two Algorand APIs answer, and one is far behind the other, so this signer cannot vote", clock::now());
+        end_pauses();
+        return false;
       }
+      m_troubles.clear("rounds");
+      params = {one.genesis_id, one.genesis_hash, get_middle(rounds, true), get_middle(fees, true), get_middle(min_fees, true)};
+      return true;
     }
     return false;
   }
@@ -349,7 +356,7 @@ namespace checkpoint_signer
       min_balances.push_back(one.min_balance);
       rekeyed += one.rekeyed;
     }
-    account = {get_middle(amounts), get_middle(min_balances), rekeyed >= 2};
+    account = {get_middle(amounts, false), get_middle(min_balances, false), rekeyed >= 2};
     return true;
   }
   //---------------------------------------------------------------------------

@@ -5,8 +5,8 @@
 # ///
 # Commit 3.23 check. Standard library only; needs Python 3.15 or newer.
 # Commit 3.23 brings ombre-checkpoint-signer, the program of each of the five signers that docs/SIGNED_CHECKPOINTS.md
-# specifies, and the contract on Algorand that counts their votes. There is no list of signers yet, so all this is not in
-# use on the real networks. The check needs no Algorand node: algorand.py runs the contract's own bytes. It tries:
+# specifies, and the contract on Algorand that counts their votes. The check needs no Algorand node: algorand.py runs the
+# contract's own bytes. It tries:
 #   1. source: the changes are in place, the specification is the frozen one, and the contract's bytes belong to its source;
 #   2. the unit tests of the commit pass;
 #   3. the contract: who may vote for what, and that nobody can change it, delete it or go too deep into its budget;
@@ -47,7 +47,7 @@ CHANGES = {
         "    if (fresh && m_read >= m_my_turn && m_state->latest.height < round && info.synchronized)\n",
         "        record.signatures.size() != 1 || record.signatures.begin()->second != key.sign(record.body.to_blob()))\n",
     ),
-    API: ("        if (states[i].latest == states[j].latest && states[i].before == states[j].before)\n",),
+    API: ("    if (get_common_state(states, state))\n",),
     CLASS: ("  bool signed_checkpoints::has_valid_signatures(const checkpoint_record &record, std::string &reason) const\n",),
     NODE: ("    if (!signer_lists.empty() && !m_blockchain_storage.get_db().is_read_only())\n",),
     RPC_SERVER: ("    if (!checkpoints.has_valid_signatures(record, reason))\n",),

@@ -3,8 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.15 check, version 2 (the runner lists later checks before it). Standard library only; needs Python 3.15 or
-# newer.
+# Commit 3.15 check, version 3 (the runner lists later checks before it; its clock is ahead of testnet's launch, see
+# clock.py). Standard library only; needs Python 3.15 or newer.
 # Block 1's transaction followed from the public claims manifest alone, so anyone could build block 1 and from it
 # mine blocks 2 and later in private before the launch, dated after LAUNCH_TIMESTAMP, and publish that stored-up work
 # after the launch. Commit 3.15 gives utils/ombre/block1.py a launch secret: the transaction key takes 32 secret bytes
@@ -38,6 +38,8 @@ TOOL = "utils/ombre/block1.py"
 if not os.path.exists(TOOL):
     sys.exit(f"{TOOL} not found: run this from the Ombre source folder")
 sys.dont_write_bytecode = True                            # no __pycache__ in the source folder
+import clock                                              # tests/ombre/clock.py
+clock.after_launch()
 _spec = importlib.util.spec_from_file_location("block1", TOOL)
 b1 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(b1)

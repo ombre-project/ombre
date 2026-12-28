@@ -3,10 +3,11 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 2.3b check, version 3. Standard library only; needs Python 3.15 or newer.
+# Commit 2.3b check, version 4. Standard library only; needs Python 3.15 or newer.
 # Version 2 ran before and after the renames of commit 2.5a. Version 3 also runs before and after commit 2.5b: once
 # testnet has a claims block (BLOCK1_CLAIMS_TX_HASH), block 1 is the claims block built by utils/ombre/block1.py,
-# and the wallet's balance counts the rewards from block 2 on.
+# and the wallet's balance counts the rewards from block 2 on. Version 4 knows the launch time of commit 3.24, and has
+# a clock that is ahead of it (clock.py).
 # Checks: program versions; utils/ombre/genesis.py; the launch values in cryptonote_config.h; on all three
 # networks the hard-fork table, the 60-second target and the launch minimum difficulty. On testnet,
 # hand-made blocks (nonces found with the daemon's calc_pow) test the launch-time rule and the 10-minute
@@ -21,6 +22,9 @@ import sys
 if sys.version_info < (3, 15):
     sys.exit(f"This script needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
 import importlib.util, json, os, re, shutil, struct, subprocess, tempfile, threading, time, urllib.request
+sys.dont_write_bytecode = True                            # no __pycache__ in the source folder
+import clock                                              # tests/ombre/clock.py
+clock.after_launch()
 
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "build/release/bin")
 # From commit 2.5a on, the programs are ombred and ombre-* and the version is Ombre's own (src/version.cpp.in).
@@ -36,16 +40,15 @@ BLOCKS_COUNT = WINDOW + LAG                               # DIFFICULTY_BLOCKS_CO
 LAUNCH_HEIGHT = 2                                         # OMBRE_LAUNCH_HEIGHT
 NETS = frozendict(
     mainnet=frozendict(flags=(), rpc=19744, launch=4102444800, min_diff=60_000),
-    testnet=frozendict(flags=("--testnet",), rpc=29744, launch=1793491200, min_diff=1_000),
+    testnet=frozendict(flags=("--testnet",), rpc=29744, launch=1798970400, min_diff=1_000),
     stagenet=frozendict(flags=("--stagenet",), rpc=39744, launch=1793491200, min_diff=60_000),
 )
 TESTNET = NETS["testnet"]
-L = TESTNET["launch"]                                     # 2026-11-01 00:00 UTC
+L = TESTNET["launch"]                                     # 2027-01-03 10:00 UTC
 WALLET_PORT = 29746
 # From commit 2.5b on, testnet's block 1 must be the claims block; utils/ombre/block1.py builds it.
 CLAIMS = os.path.exists("utils/ombre/block1.py") and 'BLOCK1_CLAIMS_TX_HASH = "' in open("src/cryptonote_config.h").read()
 if CLAIMS:
-    sys.dont_write_bytecode = True                        # no __pycache__ in the source folder
     _spec = importlib.util.spec_from_file_location("block1", "utils/ombre/block1.py")
     block1 = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(block1)
@@ -303,8 +306,8 @@ try:
     launch_in_config = re.findall(r"LAUNCH_TIMESTAMP = (\d+);", config)
     min_in_config = re.findall(r"LAUNCH_MIN_DIFFICULTY = (\d+);", config)
     want = [str(NETS[n]["launch"]) for n in ("mainnet", "testnet", "stagenet")]
-    check("cryptonote_config.h launch times: mainnet 4102444800 (2100 placeholder), testnet and stagenet 1793491200",
-          launch_in_config == want, launch_in_config)
+    check("cryptonote_config.h launch times: mainnet 4102444800 (2100 placeholder), testnet 1798970400, stagenet "
+          "1793491200", launch_in_config == want, launch_in_config)
     check("cryptonote_config.h launch minimum difficulties: mainnet 60000, testnet 1000, stagenet 60000",
           min_in_config == [str(NETS[n]["min_diff"]) for n in ("mainnet", "testnet", "stagenet")], min_in_config)
 

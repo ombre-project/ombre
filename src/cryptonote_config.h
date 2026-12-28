@@ -297,7 +297,7 @@ namespace config
       } }; // Ombre testnet
     std::string const GENESIS_TX = "013c01ff00018090dfc04a028130f91ac529e0fc9813944348461b1446de347c70b5f92417e1305542c4d0292101af1585be58279f0302c44b0930dff687a9677b247f170eedd91486e554b057aa";
     uint32_t const GENESIS_NONCE = 10001;
-    uint64_t const LAUNCH_TIMESTAMP = 1793491200; // 2026-11-01 00:00 UTC
+    uint64_t const LAUNCH_TIMESTAMP = 1798970400; // 2027-01-03 10:00 UTC
     uint64_t const LAUNCH_MIN_DIFFICULTY = 1000; // low, so automated tests mine quickly
     // The synthetic test claims: 9,004 claims, 4 of them to test wallets (utils/ombre/block1.py synthetic-testnet)
     std::string const BLOCK1_CLAIMS_TX_HASH = "eb452d82098722d04313a8050b95706ad4c0db43c81eee001f0502432ba49657";

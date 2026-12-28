@@ -188,6 +188,16 @@ namespace checkpoint_signer
     return signed_checkpoint{list.number, m_network, state.latest.height, state.latest.hash, state.before.height, state.before.hash};
   }
   //---------------------------------------------------------------------------
+  void signer::check_progress(const signer_list &list, const contract_state &state, uint64_t round, clock::time_point now) const
+  {
+    // One height may be left out when blocks come very fast. The contract of a new list may be older than the list.
+    if (round >= 3 * BLOCKS && std::max(state.latest.height, list.first_height) <= round - 3 * BLOCKS)
+      m_troubles.set("progress", "The signers have not decided on any block since height " + std::to_string(state.latest.height) +
+          ". It takes three of them who vote for the same one.", now);
+    else
+      m_troubles.clear("progress");
+  }
+  //---------------------------------------------------------------------------
   bool signer::is_on_main_chain(uint64_t height, const crypto::hash &hash)
   {
     crypto::hash found;
@@ -258,6 +268,7 @@ namespace checkpoint_signer
       return;
     m_state = state;
     m_read = now;
+    check_progress(list, state, m_round, now);
 
     if (state.latest.height >= m_round)
       m_next_read = now + m_turn * 30;            // settled. This is for an ombred that gets no blocks any more.

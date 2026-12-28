@@ -160,6 +160,20 @@ namespace checkpoint_signer
    * @param error gets the reason if it is not
    */
   bool read_contract(const std::string &json, const cryptonote::signer_list &list, contract_state &state, std::string &error);
+
+  /**
+   * @brief takes from the answers of several operators what two of them say
+   *
+   * A signer does not vote again when his vote is there already. So a vote that only one of them shows is left out:
+   * it may be a lie that keeps him from voting.
+   *
+   * @param shown the contract as each of them shows it
+   * @param state gets the last decision that two of them show, and the votes that two of these show
+   *
+   * @return false if no two show the same decision
+   */
+  bool get_common_state(const std::vector<contract_state> &shown, contract_state &state);
+
   bool read_params(const std::string &json, transaction_params &params);     //!< GET /v2/transactions/params
   bool read_account(const std::string &json, account_state &account);        //!< GET /v2/accounts/{address}
 

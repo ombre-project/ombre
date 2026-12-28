@@ -3,7 +3,7 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 2.5b check. Standard library only; needs Python 3.15 or newer.
+# Commit 2.5b check. Standard library only; needs Python 3.15 or newer. Its clock is ahead of testnet's launch (clock.py).
 # Checks block 1, the claims block, from the tool to the wallets:
 # - utils/ombre/block1.py: the synthetic test manifest reproduces testnet's BLOCK1_CLAIMS_TX_HASH, the transaction
 #   has the documented format, and bad manifests are refused (addresses, line format, total, block size).
@@ -28,6 +28,8 @@ TOOL = "utils/ombre/block1.py"
 if not os.path.exists(TOOL):
     sys.exit(f"{TOOL} not found: run this from the Ombre source folder, at commit 2.5b or later")
 sys.dont_write_bytecode = True                            # no __pycache__ in the source folder
+import clock                                              # tests/ombre/clock.py
+clock.after_launch()
 _spec = importlib.util.spec_from_file_location("block1", TOOL)
 b1 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(b1)
