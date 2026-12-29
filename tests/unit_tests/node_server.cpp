@@ -127,6 +127,7 @@ public:
   cryptonote::signed_checkpoints::verdict handle_checkpoint(const cryptonote::blobdata& record, const boost::uuids::uuid& source, std::string& reason) { return cryptonote::signed_checkpoints::verdict::ignored; }
   uint64_t get_last_checkpoint(cryptonote::blobdata* record = NULL) const { return 0; }
   uint64_t get_final_checkpoint_height() const { return 0; }
+  void watch_chain(bool in_touch) {}
   void stop() {}
 };
 
@@ -1318,7 +1319,7 @@ namespace
     bool have_block_unlocked(const crypto::hash& block, int *where = NULL) const
     {
       if (where)
-        *where = HAVE_BLOCK_MAIN_CHAIN;
+        *where = block.data[0] == 0 ? HAVE_BLOCK_MAIN_CHAIN : HAVE_BLOCK_ALT_CHAIN;
       return block.data[0] == 0 || alternative_ids.count(block);
     }
     size_t get_block_sync_size(uint64_t height) const { return 4; }
@@ -1643,6 +1644,75 @@ TEST_F(checkpoint_protocol, a_chain_without_the_final_one_is_left_alone)
   EXPECT_LT(receive_chain(peer, 8, 10, 30), 0);
   EXPECT_EQ(network.dropped, std::vector<boost::uuids::uuid>{peer.m_connection_id});
   EXPECT_LE(network.fails, 1);
+}
+
+TEST_F(checkpoint_protocol, a_chain_that_we_have_and_do_not_follow)
+{
+  // The other chain leaves ours after block 10 and has 31 blocks, and we have all of them. We have stayed with our 21.
+  for (uint64_t height = 11; height <= 30; ++height)
+    core.alternative_ids.insert(checkpoint_core::id(height, 1));
+  const auto say = [this](context_t &peer, uint64_t height, const crypto::hash &top, bool handshake) {
+    cryptonote::CORE_SYNC_DATA data{};
+    data.current_height = height;
+    data.top_id = top;
+    peer.m_state = handshake ? context_t::state_before_handshake : context_t::state_normal;
+    return handler.process_payload_sync_data(data, peer, handshake);
+  };
+  context_t &first = network.peers[0], &second = network.peers[1], &honest = network.peers[2];
+  const auto is_passed_over = [](const context_t &peer) { return peer.m_state == context_t::state_normal && peer.m_remote_blockchain_height == 0; };
+
+  // While somebody has more blocks that we do not know, we are not synchronized
+  EXPECT_FALSE(handler.is_synchronized());
+  EXPECT_TRUE(say(honest, 25, checkpoint_core::id(24, 2), true));
+  EXPECT_EQ(core.target, 25);
+  EXPECT_TRUE(say(first, 31, checkpoint_core::id(30, 1), true));
+  EXPECT_TRUE(is_passed_over(first));
+  EXPECT_EQ(core.target, 25);
+  EXPECT_FALSE(handler.is_synchronized());
+
+  // Two peers tell us about this chain, and their heights are a target for as long as we do not know the last block
+  core.alternative_ids.erase(checkpoint_core::id(30, 1));
+  honest.m_state = context_t::state_normal;
+  honest.m_remote_blockchain_height = 21;
+  EXPECT_TRUE(say(first, 31, checkpoint_core::id(30, 1), true));
+  EXPECT_TRUE(say(second, 31, checkpoint_core::id(30, 1), true));
+  EXPECT_EQ(first.m_state, context_t::state_synchronizing);
+  EXPECT_EQ(core.target, 31);
+  EXPECT_GE(receive_chain(second, 9, 10, 30), 0);
+  EXPECT_EQ(core.target, 31);
+  EXPECT_FALSE(handler.is_synchronized());
+  network.sent.clear();
+
+  // The second one asks us for blocks. After that, it takes no minutes until we ask it about its next block.
+  second.m_last_request_time = boost::posix_time::microsec_clock::universal_time();
+  EXPECT_TRUE(say(second, 31, checkpoint_core::id(30, 1), false));
+  EXPECT_TRUE(second.m_last_request_time == boost::date_time::not_a_date_time);
+  EXPECT_EQ(second.m_state, context_t::state_synchronizing);
+  network.sent.clear();
+
+  // Then it is known, and the first one says so. The second one still waits for something, but that does not matter.
+  core.alternative_ids.insert(checkpoint_core::id(30, 1));
+  EXPECT_GE(receive_chain(first, 9, 10, 30), 0);
+  EXPECT_TRUE(is_passed_over(first));
+  EXPECT_EQ(second.m_state, context_t::state_synchronizing);
+  EXPECT_EQ(second.m_remote_blockchain_height, 31);
+  EXPECT_EQ(core.target, 21);
+  EXPECT_TRUE(handler.is_synchronized());
+
+  // the same once a minute
+  EXPECT_TRUE(say(second, 31, checkpoint_core::id(30, 1), false));
+  EXPECT_TRUE(is_passed_over(second));
+  EXPECT_TRUE(say(second, 31, checkpoint_core::id(30, 1), false));
+  EXPECT_TRUE(is_passed_over(second));
+
+  // a chain that has no more blocks than ours is nothing special
+  EXPECT_TRUE(say(second, 21, checkpoint_core::id(20, 1), false));
+  EXPECT_EQ(second.m_remote_blockchain_height, 21);
+
+  // nobody has asked for blocks, and nobody has done anything wrong
+  EXPECT_TRUE(network.sent.empty());
+  EXPECT_TRUE(network.dropped.empty());
+  EXPECT_EQ(network.fails, 0);
 }
 
 TEST_F(checkpoint_protocol, a_checkpoint_overtakes_blocks_of_another_chain)

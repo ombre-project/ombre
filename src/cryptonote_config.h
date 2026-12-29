@@ -96,6 +96,10 @@
 // Its outputs are its whole reward: no emission formula, and no size penalty up to OMBRE_CLAIMS_BLOCK_MAX_WEIGHT.
 #define OMBRE_CLAIMS_BLOCK_HEIGHT                       1
 #define OMBRE_CLAIMS_BLOCK_MAX_WEIGHT                   (2 * CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE_V5)
+// Ombre reorganization limit: no chain undoes a block for its work alone once the block has this many others on top and
+// the node has had it for this time, by its own count (chain_watch). A signed checkpoint does. No block becomes invalid.
+#define OMBRE_REORG_LIMIT_BLOCKS                        600
+#define OMBRE_REORG_LIMIT_SECONDS                       (10 * 60 * 60)
 
 
 #define CRYPTONOTE_LOCKED_TX_ALLOWED_DELTA_SECONDS_V1   DIFFICULTY_TARGET_V1 * CRYPTONOTE_LOCKED_TX_ALLOWED_DELTA_BLOCKS
@@ -180,6 +184,7 @@
 #define CRYPTONOTE_BLOCKCHAINDATA_LOCK_FILENAME "lock.mdb"
 #define P2P_NET_DATA_FILENAME                   "p2pstate.bin"
 #define SIGNED_CHECKPOINTS_FILENAME             "signed_checkpoints.bin"
+#define CHAIN_WATCH_FILENAME                    "chain_watch.bin"
 #define RPC_PAYMENTS_DATA_FILENAME              "rpcpayments.bin"
 #define MINER_CONFIG_FILE_NAME                  "miner_conf.json"
 

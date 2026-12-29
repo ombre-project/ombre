@@ -63,6 +63,7 @@
 #include "crypto/hash.h"
 #include "checkpoints/checkpoints.h"
 #include "checkpoints/signed_checkpoints.h"
+#include "chain_watch.h"
 #include "cryptonote_basic/hardfork.h"
 #include "blockchain_db/blockchain_db.h"
 
@@ -1205,6 +1206,33 @@ namespace cryptonote
      */
     uint64_t get_final_checkpoint_height() const { return m_final_checkpoint_height; }
 
+    /**
+     * @brief get the count of how long this node has had its main chain
+     */
+    chain_watch& get_watch() { return m_watch; }
+
+    /**
+     * @brief go on with this count; to be called about once a second
+     *
+     * @param in_touch whether the node is synchronized and has a peer that could show it a better chain
+     */
+    void watch(bool in_touch);
+
+    /**
+     * @brief get the time for which this node has followed its chain block by block, in seconds of this count
+     */
+    uint64_t get_followed_time() const;
+
+    /**
+     * @brief get the height of a chain that has more work than the main chain and is refused all the same
+     *
+     * Such a chain would undo a firm block, see chain_watch. Its blocks stay among the alternative ones, for the case that a
+     * signed checkpoint decides for it.
+     *
+     * @return the height of its top block, 0 if there is no such chain
+     */
+    uint64_t get_refused_height() const;
+
 #ifndef IN_UNIT_TESTS
   private:
 #endif
@@ -1275,6 +1303,18 @@ namespace cryptonote
     boost::optional<signed_checkpoint> m_final_checkpoint;
     boost::optional<signed_checkpoint> m_pending_checkpoint;
     std::atomic<uint64_t> m_final_checkpoint_height{0};
+
+    // Ombre: how long this node has had its main chain, and the last chain that it has refused for this reason
+    struct refused_chain
+    {
+      uint64_t split_height = 0;   // of the first block that it would undo
+      crypto::hash own = crypto::null_hash; // this block; without it on the main chain, the refusal is over
+      uint64_t height = 0;         // of its top block
+      difficulty_type work = 0;
+      chain_watch::clock::time_point logged;
+    };
+    chain_watch m_watch;
+    refused_chain m_refused;
 
     HardFork *m_hardfork;
 
@@ -1548,6 +1588,16 @@ namespace cryptonote
      * @brief forgets a signed checkpoint and raises the alarm
      */
     void refuse_signed_checkpoint(const signed_checkpoint& checkpoint);
+
+    /**
+     * @brief get what the count needs to know; for the time in which the caller holds m_blockchain_lock
+     */
+    chain_watch::main_chain get_main_chain() const;
+
+    /**
+     * @brief remembers a chain that would undo a firm block, and raises the alarm, every ten minutes at most
+     */
+    void refuse_chain(uint64_t split_height, const block_extended_info& top);
 
     /**
      * @brief gets recent block weights for median calculation

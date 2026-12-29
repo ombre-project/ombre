@@ -581,6 +581,8 @@ namespace cryptonote
     res.checkpoint_height = last_final ? last_final->height : 0;
     res.checkpoint_hash = last_final ? string_tools::pod_to_hex(last_final->hash) : "";
     res.checkpoint_pending = pending ? pending->height : 0;
+    res.refused_height = m_core.get_blockchain_storage().get_refused_height();
+    res.followed_time = restricted ? 0 : m_core.get_blockchain_storage().get_followed_time();
 
     res.status = CORE_RPC_STATUS_OK;
     return true;

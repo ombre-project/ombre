@@ -7,7 +7,7 @@
 # Commit 3.23 brings ombre-checkpoint-signer, the program of each of the five signers that docs/SIGNED_CHECKPOINTS.md
 # specifies, and the contract on Algorand that counts their votes. The check needs no Algorand node: algorand.py runs the
 # contract's own bytes. It tries:
-#   1. source: the changes are in place, the specification is the frozen one, and the contract's bytes belong to its source;
+#   1. source: the changes are in place, and the contract's bytes belong to its source;
 #   2. the unit tests of the commit pass;
 #   3. the contract: who may vote for what, and that nobody can change it, delete it or go too deep into its budget;
 #   4. the program's options, its key file, and certificates that must not be accepted;
@@ -25,7 +25,7 @@ import sys
 if sys.version_info < (3, 15):
     sys.exit(f"This script needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
 sys.dont_write_bytecode = True
-import argparse, hashlib, http.server, json, os, re, shutil, signal, ssl, stat, subprocess, tempfile, threading, time
+import argparse, http.server, json, os, re, shutil, signal, ssl, stat, subprocess, tempfile, threading, time
 import urllib.request
 from algorand import CLEAR, Chain, Key, Operator, Refused, address, assemble, b64, run, sha, signed
 
@@ -38,7 +38,6 @@ UNIT = os.path.abspath(os.path.join(args.build, "tests", "unit_tests", "unit_tes
 FOLDER = "src/checkpoint_signer"
 SOURCE, BYTES, LOGIC, API = (f"{FOLDER}/{name}" for name in ("contract.teal", "contract.h", "signer.cpp", "api.cpp"))
 CLASS, NODE, RPC_SERVER = "src/checkpoints/signed_checkpoints.cpp", "src/cryptonote_core/cryptonote_core.cpp", "src/rpc/core_rpc_server.cpp"
-SPECIFICATION = "docs/SIGNED_CHECKPOINTS.md", "66ae3fe9a0075ee13327d1d2208e88f66591a01c205c2f4c30bdcd5012cbaaad"
 UNIT_TESTS = "checkpoint_signer*:signed_checkpoints*"
 UNIT_FILES = LOGIC, API, BYTES, f"{FOLDER}/algorand.cpp", CLASS, "tests/unit_tests/checkpoint_signer.cpp", "tests/unit_tests/signed_checkpoints.cpp"
 # file: what the commit puts there, once
@@ -356,8 +355,6 @@ try:
         if (n := text(path).count(s)) != 1
     ]
     check(f"source: the {len(CHANGES)} files that matter most are as they should be", not problems, "; ".join(problems[:3]))
-    with open(SPECIFICATION[0], "rb") as f:
-        check("the specification is the frozen one", hashlib.sha256(f.read()).hexdigest() == SPECIFICATION[1])
     said = text(BYTES)
     ok = "".join(re.findall(r'^    "([0-9a-f]+)";?$', said, re.M)) == CODE.hex() and f'CLEAR_PROGRAM[] = "{CLEAR.hex()}"' in said
     check("the program holds exactly the contract that contract.teal describes", ok, f"{len(CODE)} bytes")

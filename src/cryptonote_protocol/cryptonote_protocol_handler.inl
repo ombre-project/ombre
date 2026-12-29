@@ -492,6 +492,7 @@ namespace cryptonote
       hit_score(context, 1);
     }
     context.m_remote_blockchain_height = hshd.current_height;
+    context.m_remote_top = hshd.top_id;
     context.m_pruning_seed = hshd.pruning_seed;
 
     uint64_t target = m_core.get_target_blockchain_height();
@@ -501,7 +502,9 @@ namespace cryptonote
     if(m_core.have_block(hshd.top_id))
     {
       context.set_state_normal();
-      if(is_inital  && hshd.current_height >= target && target == m_core.get_current_blockchain_height())
+      if (has_passed_over(hshd.current_height, hshd.top_id)) // Ombre
+        pass_over_chain(context);
+      else if(is_inital  && hshd.current_height >= target && target == m_core.get_current_blockchain_height())
         on_connection_synchronized();
       return true;
     }
@@ -554,6 +557,9 @@ namespace cryptonote
       return true;
     }
 
+    // Ombre: nothing is on its way from this peer. But if it has asked us for blocks, this time is set, and then the callback
+    // would ask for nothing, for up to four minutes.
+    context.m_last_request_time = boost::date_time::not_a_date_time;
     context.m_state = cryptonote_connection_context::state_synchronizing;
     //let the socket to send response to handshake, but request callback, to let send request data after response
     LOG_PRINT_CCONTEXT_L2("requesting callback");
@@ -772,7 +778,10 @@ namespace cryptonote
       // Note: peer_height is not guaranteed to be the height of the block we just validated + 1.
       // See https://github.com/monero-project/monero/pull/11048#discussion_r3720736824
       if (peer_height == (new_block_height + 1))
+      {
         context.m_remote_blockchain_height = peer_height;
+        context.m_remote_top = new_block_hash;
+      }
     }
 
     // load json & DNS checkpoints every 10min/hour respectively,
@@ -1133,6 +1142,8 @@ namespace cryptonote
       if (context.m_score <= DROP_PEERS_ON_SCORE)
         return LEVIN_ERROR_CONNECTION;
     }
+    if (context.m_remote_blockchain_height != arg.current_blockchain_height)
+      context.m_remote_top = crypto::null_hash;
     context.m_remote_blockchain_height = arg.current_blockchain_height;
     if (context.m_remote_blockchain_height > m_core.get_target_blockchain_height())
       m_core.set_target_blockchain_height(context.m_remote_blockchain_height);
@@ -1683,6 +1694,11 @@ namespace cryptonote
     }
 
 skip:
+    if (has_passed_over(context.m_remote_blockchain_height, context.m_remote_top)) // Ombre
+    {
+      pass_over_chain(context);
+      return 1;
+    }
     if (!request_missing_objects(context, true, force_next_span))
     {
       LOG_ERROR_CCONTEXT("Failed to request missing objects, dropping connection");
@@ -1720,7 +1736,26 @@ skip:
     m_idle_peer_kicker.do_call(boost::bind(&t_cryptonote_protocol_handler<t_core>::kick_idle_peers, this));
     m_standby_checker.do_call(boost::bind(&t_cryptonote_protocol_handler<t_core>::check_standby_peers, this));
     m_sync_search_checker.do_call(boost::bind(&t_cryptonote_protocol_handler<t_core>::update_sync_search, this));
+    m_chain_watcher.do_call(boost::bind(&t_cryptonote_protocol_handler<t_core>::watch_chain, this));
     return m_core.on_idle();
+  }
+  //------------------------------------------------------------------------------------------------------------------------
+  // Ombre: the node counts how long it has had its chain while somebody could show it a better one: a peer that has finished
+  // the handshake and has nothing left to send. Blocks do not travel over hidden networks.
+  template<class t_core>
+  bool t_cryptonote_protocol_handler<t_core>::watch_chain()
+  {
+    bool in_touch = false;
+    if (is_synchronized())
+    {
+      m_p2p->for_each_connection([&in_touch](cryptonote_connection_context& context, nodetool::peerid_type peer_id, uint32_t support_flags)
+      {
+        in_touch = context.m_state == cryptonote_connection_context::state_normal && context.m_remote_address.get_zone() == epee::net_utils::zone::public_;
+        return !in_touch;
+      });
+    }
+    m_core.watch_chain(in_touch);
+    return true;
   }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core>
@@ -2570,6 +2605,10 @@ skip:
       if (context.m_score <= DROP_PEERS_ON_SCORE)
         return LEVIN_ERROR_CONNECTION;
     }
+    if (arg.start_height + arg.m_block_ids.size() == arg.total_height)
+      context.m_remote_top = arg.m_block_ids.back();
+    else if (context.m_remote_blockchain_height != arg.total_height)
+      context.m_remote_top = crypto::null_hash;
     context.m_remote_blockchain_height = arg.total_height;
     context.m_last_response_height = arg.start_height + arg.m_block_ids.size()-1;
     if(context.m_last_response_height > context.m_remote_blockchain_height)
@@ -2671,6 +2710,11 @@ skip:
     if (lacks_final_checkpoint(arg))
       return ignore_chain(context) ? 1 : LEVIN_ERROR_CONNECTION;
     context.m_conflict_time = boost::date_time::not_a_date_time;
+    if (has_passed_over(context.m_remote_blockchain_height, context.m_remote_top)) // Ombre
+    {
+      pass_over_chain(context);
+      return 1;
+    }
 
     if (!request_missing_objects(context, false))
     {
@@ -2799,16 +2843,36 @@ skip:
     const boost::posix_time::ptime now = boost::posix_time::microsec_clock::universal_time();
     if (context.m_conflict_time == boost::date_time::not_a_date_time)
       context.m_conflict_time = now;
-    m_block_queue.flush_spans(context.m_connection_id, true);
-    context.set_state_normal();
-    context.m_num_requested = 0;
-    context.m_remote_blockchain_height = 0;
-    lower_target_height(context);
+    pass_over_chain(context);
     if ((now - context.m_conflict_time).total_microseconds() <= CONFLICTING_PEER_KICK_TIME)
       return true;
     LOG_PRINT_CCONTEXT_L1("Its chain still lacks the final checkpoint, dropping connection");
     drop_connection(context, true, false);
     return false;
+  }
+  //------------------------------------------------------------------------------------------------------------------------
+  // Ombre: whether this node has the chain with this last block and more blocks than its own, and has stayed with its own.
+  // Then that one has less work, or it would undo a firm block (chain_watch).
+  template<class t_core>
+  bool t_cryptonote_protocol_handler<t_core>::has_passed_over(uint64_t height, const crypto::hash& top) const
+  {
+    int where = HAVE_BLOCK_MAIN_CHAIN;
+    return height > m_core.get_current_blockchain_height() && m_core.have_block_unlocked(top, &where) && where == HAVE_BLOCK_ALT_CHAIN;
+  }
+  //------------------------------------------------------------------------------------------------------------------------
+  // Ombre: this peer has nothing that we want, and the height of its chain is not our target. Otherwise such peers could keep
+  // a node that has just started from ever being synchronized.
+  template<class t_core>
+  void t_cryptonote_protocol_handler<t_core>::pass_over_chain(cryptonote_connection_context& context)
+  {
+    m_block_queue.flush_spans(context.m_connection_id, true);
+    context.set_state_normal();
+    context.m_num_requested = 0;
+    context.m_remote_blockchain_height = 0;
+    context.m_remote_top = crypto::null_hash;
+    lower_target_height(context);
+    if (m_core.get_current_blockchain_height() >= m_core.get_target_blockchain_height())
+      on_connection_synchronized();
   }
   //------------------------------------------------------------------------------------------------------------------------
   template<class t_core>
@@ -2981,12 +3045,16 @@ skip:
   template<class t_core>
   bool t_cryptonote_protocol_handler<t_core>::lower_target_height(const cryptonote_connection_context &without)
   {
-    uint64_t target = 0;
+    std::vector<std::pair<uint64_t, crypto::hash>> chains; // of the other peers: height, and the last block if we know it
     m_p2p->for_each_connection([&](const connection_context& cntxt, nodetool::peerid_type peer_id, uint32_t support_flags) {
       if (cntxt.m_state >= cryptonote_connection_context::state_synchronizing && cntxt.m_connection_id != without.m_connection_id)
-        target = std::max(target, cntxt.m_remote_blockchain_height);
+        chains.push_back({cntxt.m_remote_blockchain_height, cntxt.m_remote_top});
       return true;
     });
+    uint64_t target = 0;
+    for (const auto &chain: chains)
+      if (chain.first > target && !has_passed_over(chain.first, chain.second))
+        target = chain.first;
     const uint64_t previous_target = m_core.get_target_blockchain_height();
     if (target >= previous_target)
       return false;

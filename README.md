@@ -48,6 +48,7 @@ Ombre `v2.0.0` preserves Monero `v0.18.5.4`'s audited privacy, ring-signature, a
 | **Binaries & Data Dir** | `monerod`, `monero-*`, `~/.bitmonero` | **`ombred`, `ombre-*`, `~/.ombre`** | Full binary, service, config, and directory separation. |
 | **Environment Variables** | `MONERO_*` | **`OMBRE_*`** | All runtime variables renamed (`OMBRE_LOGS`, `OMBRE_RANDOMX_FULL_MEM`, `OMBRE_USE_SOFTWARE_AES`). |
 | **Upstream Monero Services** | Monero seeds, checkpoints, DNS Pulse, auto-update | **Removed** | Prevents accidental connections to Monero infrastructure. |
+| **Reorganizations** | More work undoes any number of blocks | **Signed checkpoints every five blocks, and a limit of 600 blocks without them** | Whoever has most of the hash rate cannot undo payments that are settled. Testnet has its five signers; a release brings mainnet's. See [docs/SIGNED_CHECKPOINTS.md](docs/SIGNED_CHECKPOINTS.md). |
 | **Hardware Wallets** | Ledger + Trezor | **Neither Ledger nor Trezor supported** | Removes `libhidapi` dependency and Monero-specific hardware-wallet coupling. |
 | **Legacy 1.x Support** | N/A | **Deterministic Block 1 claims + safe rejection** | Allows verifiable 1.x balance recovery while refusing to corrupt legacy LMDB/wallet files. |
 

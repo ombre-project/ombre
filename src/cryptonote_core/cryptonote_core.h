@@ -234,6 +234,11 @@ namespace cryptonote
      uint64_t get_final_checkpoint_height() const;
 
      /**
+      * @copydoc Blockchain::watch
+      */
+     void watch_chain(bool in_touch);
+
+     /**
       * @brief whether this node belongs to a checkpoint signer, and so trusts whoever can reach its unrestricted RPC port
       */
      bool is_checkpoint_signer() const { return m_checkpoint_signer; }

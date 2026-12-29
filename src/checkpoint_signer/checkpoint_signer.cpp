@@ -49,6 +49,7 @@
 #include "misc_log_ex.h"
 #include "signer.h"
 #include "string_tools.h"
+#include "string_tools_lexical.h"
 #include "version.h"
 
 #undef MONERO_DEFAULT_LOG_CATEGORY
@@ -70,6 +71,8 @@ namespace
   const command_line::arg_descriptor<bool> arg_regtest = {"regtest", "For tests with a private chain of Ombre, and whatever Algorand network the APIs belong to", false};
   const command_line::arg_descriptor<std::vector<std::string>> arg_test_signer_list = {"test-signer-list", "With --regtest: a signer list, as for ombred"};
   const command_line::arg_descriptor<uint32_t> arg_test_turn = {"test-turn", "With --regtest: how many milliseconds a signer's turn takes", 10000};
+  const command_line::arg_descriptor<std::string> arg_test_reorg_limit = {"test-reorg-limit", "With --regtest: blocks:seconds, as for ombred", ""};
+  const command_line::arg_descriptor<std::string> arg_confirm_block = {"confirm-block", "After a long pause: a block of the chain that the signers are to go on with, as height:hash", ""};
   const command_line::arg_descriptor<std::string> arg_signers = {"signers", "For create-contract: the public keys of the five signers, with commas between them", ""};
   const command_line::arg_descriptor<uint64_t> arg_start_height = {"start-height", "For create-contract: the block that the contract starts with. Without it: ombred's last final checkpoint, or the first block if there is none", 0, true};
   const command_line::arg_descriptor<std::string> arg_log_file = {"log-file", "Write the log to this file, too", ""};
@@ -163,10 +166,22 @@ namespace
     return 0;
   }
 
+  //! reads "a:b", with a number before the colon
+  bool split(const std::string &text, uint64_t &number, std::string &rest)
+  {
+    const size_t colon = text.find(':');
+    if (colon == std::string::npos || !epee::string_tools::get_xtype_from_string(number, text.substr(0, colon)))
+      return false;
+    rest = text.substr(colon + 1);
+    return true;
+  }
+
   //! everything that the other commands need
   struct settings
   {
     cryptonote::network_type nettype;
+    signer::pause_limit pause;
+    boost::optional<block_ref> confirmed;
     signer_key_pair key;
     std::vector<cryptonote::signer_list> lists;
     std::unique_ptr<algorand> contracts;
@@ -188,10 +203,26 @@ namespace
 
     all.lists = cryptonote::signed_checkpoints::get_lists(all.nettype);
     const std::vector<std::string> test_lists = command_line::get_arg(vm, arg_test_signer_list);
-    if (!regtest && (!test_lists.empty() || !command_line::is_arg_defaulted(vm, arg_test_turn)))
+    const std::string limit = command_line::get_arg(vm, arg_test_reorg_limit), confirmed = command_line::get_arg(vm, arg_confirm_block);
+    if (!regtest && (!test_lists.empty() || !command_line::is_arg_defaulted(vm, arg_test_turn) || !limit.empty()))
     {
-      error = "--test-signer-list and --test-turn work with --regtest only";
+      error = "--test-signer-list, --test-turn and --test-reorg-limit work with --regtest only";
       return false;
+    }
+    std::string rest;
+    if (!limit.empty() && (!split(limit, all.pause.blocks, rest) || !epee::string_tools::get_xtype_from_string(all.pause.seconds, rest)))
+    {
+      error = "wrong format of --test-reorg-limit: " + limit;
+      return false;
+    }
+    if (!confirmed.empty())
+    {
+      all.confirmed = block_ref{0, {}};
+      if (!split(confirmed, all.confirmed->height, rest) || !epee::string_tools::hex_to_pod(rest, all.confirmed->hash))
+      {
+        error = "--confirm-block needs the height of a block and its hash, with a colon between them";
+        return false;
+      }
     }
     for (const std::string &text : test_lists)
     {
@@ -364,10 +395,13 @@ namespace
     if (info.pending_height)
       std::cout << ", " << info.pending_height << " is pending";
     std::cout << std::endl;
+    std::cout << "ombred has followed its chain:   " << info.followed_time / 3600 << " h " << info.followed_time / 60 % 60 << " min, block by block" << std::endl;
     good = good && info.synchronized;
 
-    const signer me(*all.daemon, *all.contracts, all.complaints, file, all.key, all.nettype, all.lists);
-    const cryptonote::signer_list *list = me.get_list(signer::get_round(info.top));
+    signer me(*all.daemon, *all.contracts, all.complaints, file, all.key, all.nettype, all.lists);
+    me.set_pause(all.pause, all.confirmed);
+    const uint64_t round = signer::get_round(info.top);
+    const cryptonote::signer_list *list = me.get_list(round);
     if (!list)
       return fail("no signer list is in force yet");
     const size_t number = me.get_number(*list);
@@ -385,7 +419,10 @@ namespace
       else
         std::cout << "no vote since then" << std::endl;
     }
-    me.check_progress(*list, state, signer::get_round(info.top), clock::now());
+    me.check_progress(*list, state, round, clock::now());
+    crypto::hash hash;
+    if (!me.check_pause(state, info, round, clock::now()) && all.daemon->get_block_hash(round, hash))
+      std::cout << "If the other signers have the same block there: --confirm-block=" << round << ":" << epee::string_tools::pod_to_hex(hash) << std::endl;
     return good && number < list->keys.size() && all.complaints.empty() ? 0 : 1;
   }
 
@@ -398,6 +435,7 @@ namespace
 
     const std::chrono::milliseconds turn(command_line::get_arg(vm, arg_test_turn));
     signer me(*all.daemon, *all.contracts, all.complaints, file, all.key, all.nettype, all.lists, turn);
+    me.set_pause(all.pause, all.confirmed);
     const bool listed = std::any_of(all.lists.begin(), all.lists.end(), [&me](const cryptonote::signer_list &list) { return me.get_number(list) < list.keys.size(); });
     if (!listed)
       return fail("this key is in no signer list of this network: " + to_hex(all.key.get_public()));
@@ -456,6 +494,8 @@ int main(int argc, char *argv[])
   command_line::add_arg(desc_settings, arg_regtest);
   command_line::add_arg(desc_settings, arg_test_signer_list);
   command_line::add_arg(desc_settings, arg_test_turn);
+  command_line::add_arg(desc_settings, arg_test_reorg_limit);
+  command_line::add_arg(desc_settings, arg_confirm_block);
   command_line::add_arg(desc_settings, arg_signers);
   command_line::add_arg(desc_settings, arg_start_height);
   command_line::add_arg(desc_settings, arg_log_file);

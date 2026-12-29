@@ -32,6 +32,7 @@
 #include <boost/uuid/nil_generator.hpp>
 
 #include "string_tools.h"
+#include "string_tools_lexical.h"
 using namespace epee;
 
 #include <unordered_set>
@@ -233,6 +234,11 @@ namespace cryptonote
     "test-signer-list"
   , "For tests with --regtest: who signs checkpoints, as number:first_height:app_id:threshold:key,key,... with the keys in hex. Give this option once per list."
   };
+  static const command_line::arg_descriptor<std::string> arg_test_reorg_limit  = {
+    "test-reorg-limit"
+  , "For tests with --regtest: blocks:seconds in place of 600 blocks and ten hours, after which work alone does not undo a block any more"
+  , ""
+  };
 
   //-----------------------------------------------------------------------------------------------
   core::core(i_cryptonote_protocol* pprotocol):
@@ -284,12 +290,14 @@ namespace cryptonote
   //-----------------------------------------------------------------------------------------------
   bool core::update_checkpoints(const bool skip_dns /* = false */)
   {
-    if (m_nettype != MAINNET || m_disable_dns_checkpoints) return true;
+    if (m_checkpoints_path.empty()) return true;
 
     if (m_checkpoints_updating.test_and_set()) return true;
 
     bool res = true;
-    if (!skip_dns && time(NULL) - m_last_dns_checkpoints_update >= 3600)
+    // Ombre: without DNS, the file still counts
+    const bool check_dns = !skip_dns && m_nettype == MAINNET && !m_disable_dns_checkpoints;
+    if (check_dns && time(NULL) - m_last_dns_checkpoints_update >= 3600)
     {
       res = m_blockchain_storage.update_checkpoints(m_checkpoints_path, true);
       m_last_dns_checkpoints_update = time(NULL);
@@ -359,6 +367,7 @@ namespace cryptonote
     command_line::add_arg(desc, arg_no_notary);
     command_line::add_arg(desc, arg_checkpoint_signer);
     command_line::add_arg(desc, arg_test_signer_list);
+    command_line::add_arg(desc, arg_test_reorg_limit);
 
     miner::init_options(desc);
     BlockchainDB::init_options(desc);
@@ -385,7 +394,8 @@ namespace cryptonote
 
     auto data_dir = boost::filesystem::path(m_config_folder);
 
-    if (m_nettype == MAINNET)
+    // Ombre: on every network, because the file is the way out where no signed checkpoint decides between two chains
+    if (m_nettype != FAKECHAIN || command_line::get_arg(vm, arg_regtest_on))
     {
       cryptonote::checkpoints checkpoints;
       if (!checkpoints.init_default_checkpoints(m_nettype))
@@ -519,6 +529,16 @@ namespace cryptonote
     if (no_notary)
       signer_lists.clear();
     CHECK_AND_ASSERT_MES(m_blockchain_storage.get_signed_checkpoints().init(m_nettype, signer_lists), false, "The lists of checkpoint signers are not possible");
+    const std::string test_reorg_limit = command_line::get_arg(vm, arg_test_reorg_limit);
+    if (!test_reorg_limit.empty())
+    {
+      CHECK_AND_ASSERT_MES(m_nettype == FAKECHAIN, false, "--test-reorg-limit works with --regtest only");
+      uint64_t blocks = 0, seconds = 0;
+      const size_t colon = std::min(test_reorg_limit.find(':'), test_reorg_limit.size() - 1);
+      CHECK_AND_ASSERT_MES(epee::string_tools::get_xtype_from_string(blocks, test_reorg_limit.substr(0, colon)) &&
+          epee::string_tools::get_xtype_from_string(seconds, test_reorg_limit.substr(colon + 1)), false, "Wrong format of --test-reorg-limit: " << test_reorg_limit);
+      m_blockchain_storage.get_watch().set_limit(blocks, seconds);
+    }
 
     boost::filesystem::path folder(m_config_folder);
     // --regtest already appends "fake" through arg_data_dir. Some tests set
@@ -555,6 +575,7 @@ namespace cryptonote
     }
 
     const std::string signed_checkpoints_path = (folder / SIGNED_CHECKPOINTS_FILENAME).string();
+    const std::string chain_watch_path = (folder / CHAIN_WATCH_FILENAME).string();
 
     folder /= db->get_db_name();
     MGINFO("Loading blockchain from folder " << folder.string() << " ...");
@@ -573,9 +594,10 @@ namespace cryptonote
         MERROR("Failed to remove data file in " << filename);
         return false;
       }
-      // the stored checkpoint belongs to the chain that has just gone
+      // the stored checkpoint belongs to the chain that has just gone, and so does the count
       boost::system::error_code ec;
       boost::filesystem::remove(signed_checkpoints_path, ec);
+      boost::filesystem::remove(chain_watch_path, ec);
     }
 
     try
@@ -762,6 +784,9 @@ namespace cryptonote
     if (!keep_alt_blocks && !m_blockchain_storage.get_db().is_read_only())
       m_blockchain_storage.get_db().drop_alt_blocks();
 
+    if (!m_blockchain_storage.get_db().is_read_only())
+      m_blockchain_storage.get_watch().load(chain_watch_path);
+
     // Ombre: the last final signed checkpoint counts from the start, before any peer can offer another chain
     if (!signer_lists.empty() && !m_blockchain_storage.get_db().is_read_only())
     {
@@ -804,6 +829,7 @@ namespace cryptonote
   {
     m_miner.stop();
     m_mempool.deinit();
+    m_blockchain_storage.get_watch().store();
     m_blockchain_storage.deinit();
     return true;
   }
@@ -1548,6 +1574,11 @@ namespace cryptonote
   uint64_t core::get_final_checkpoint_height() const
   {
     return m_blockchain_storage.get_final_checkpoint_height();
+  }
+  //-----------------------------------------------------------------------------------------------
+  void core::watch_chain(bool in_touch)
+  {
+    m_blockchain_storage.watch(in_touch);
   }
   //-----------------------------------------------------------------------------------------------
   // Used by the RPC server to check the size of an incoming

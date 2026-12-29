@@ -88,7 +88,7 @@ namespace cryptonote
 // advance which version they will stop working with
 // Don't go over 32767 for any of these
 #define CORE_RPC_VERSION_MAJOR 3
-#define CORE_RPC_VERSION_MINOR 17
+#define CORE_RPC_VERSION_MINOR 18
 #define MAKE_CORE_RPC_VERSION(major,minor) (((major)<<16)|(minor))
 #define CORE_RPC_VERSION MAKE_CORE_RPC_VERSION(CORE_RPC_VERSION_MAJOR, CORE_RPC_VERSION_MINOR)
 
@@ -747,6 +747,8 @@ namespace cryptonote
       uint64_t checkpoint_height;  // Ombre: of the last final signed checkpoint, 0 if there is none
       std::string checkpoint_hash; // of its block
       uint64_t checkpoint_pending; // height of a newer one whose block is not on the main chain yet, 0 if there is none
+      uint64_t refused_height;     // of a chain with more work that this node refuses, because it would undo too much; 0 if there is none
+      uint64_t followed_time;      // for how many seconds this node has followed its chain block by block, by its own count
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_access_response_base)
@@ -792,6 +794,8 @@ namespace cryptonote
         KV_SERIALIZE(checkpoint_height)
         KV_SERIALIZE(checkpoint_hash)
         KV_SERIALIZE(checkpoint_pending)
+        KV_SERIALIZE(refused_height)
+        KV_SERIALIZE(followed_time)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;

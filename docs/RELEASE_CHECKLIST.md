@@ -23,6 +23,11 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
 * [ ] Mainnet's seed nodes in `src/p2p/net_node.inl` (`get_ip_seed_nodes`), and
       its first signer list in `src/checkpoints/signed_checkpoints.cpp`
       (`get_lists`). Testnet's are there, and `docs/TESTNET.md` describes them.
+* [ ] Before the contract of a new signer list, on stagenet as on mainnet:
+      `src/checkpoint_signer/contract.teal` refuses a vote that is already in the
+      signer's slot. Without this, an API that hides the vote and asks for the
+      highest fee makes a signer pay again and again. Testnet's contract
+      `782320480` stays as it is.
 
 ## 2. Full Test Suite Gate (All Suites Passing)
 

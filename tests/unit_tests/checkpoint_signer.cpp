@@ -528,7 +528,7 @@ namespace
 
     bool get_info(info &result) override
     {
-      result = {m_chain.size() - 1, m_synchronized, m_final, m_pending};
+      result = {m_chain.size() - 1, m_synchronized, m_final, m_pending, m_refused, m_followed};
       return m_runs;
     }
 
@@ -606,7 +606,7 @@ namespace
     clock::time_point m_now;
     std::vector<crypto::hash> m_chain{make_hash(0x33)};
     bool m_runs = true, m_synchronized = true, m_offline = false, m_takes_no_vote = false, m_says_final = false;
-    uint64_t m_final = 0, m_pending = 0, m_from_others = 2;
+    uint64_t m_final = 0, m_pending = 0, m_refused = 0, m_followed = 0, m_from_others = 2;
     int m_submitted = 0, m_reads = 0, m_votes = 0;
     block_ref m_last_vote;
     std::set<uint64_t> m_heights;               // with this signer's signature
@@ -782,6 +782,117 @@ TEST(checkpoint_signer, votes_only_when_it_makes_sense)
   net.wait(100);
   EXPECT_EQ(one.m_votes, 5);
   EXPECT_TRUE(one.m_last_vote == (block_ref{15, make_block(15, 1)}));
+}
+
+TEST(checkpoint_signer, goes_on_after_a_long_pause)
+{
+  // Algorand is away for 600 blocks, and for one height more
+  for (const uint64_t blocks : {600, 605})
+  {
+    network net;
+    net.mine(10);
+    net.wait(100);
+    ASSERT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5}));
+    for (const auto &one : net.members)
+      one->m_offline = true;
+    net.mine(blocks);
+    net.wait(100);
+    for (const auto &one : net.members)
+      one->m_offline = false;
+    net.wait(300);
+    if (blocks == 600)
+    {
+      EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 605}));
+      continue;
+    }
+    EXPECT_EQ(net.algorand.decisions.size(), 1u);
+    for (const auto &one : net.members)
+      EXPECT_FALSE(one->m_troubles.empty());
+
+    // two have followed their chain for ten hours, and one for a second less
+    net.members[0]->m_followed = net.members[3]->m_followed = 36000;
+    net.members[4]->m_followed = 35999;
+    net.wait(600);
+    EXPECT_EQ(net.algorand.decisions.size(), 1u);
+    EXPECT_EQ(net.members[4]->m_votes, 1); // the one for height 5
+    net.members[4]->m_followed = 36000;
+    net.wait(600);
+    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 610}));
+
+    // then it is over for the others, too
+    net.mine(5);
+    net.wait(100);
+    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 610, 615}));
+    for (const auto &one : net.members)
+    {
+      EXPECT_TRUE(one->m_troubles.empty());
+      EXPECT_EQ(one->m_signed.size(), 3u); // whoever does not vote signs all the same
+    }
+  }
+}
+
+TEST(checkpoint_signer, the_operator_names_a_block)
+{
+  const auto votes = [](const boost::optional<block_ref> &confirmed, uint64_t followed) {
+    network net(1);
+    member &one = *net.members[0];
+    one.m_final = 100;
+    one.m_followed = followed;
+    one.m_signer.set_pause({}, confirmed);
+    net.mine(2010);
+    net.wait(100);
+    EXPECT_EQ(one.m_votes == 0, !one.m_troubles.empty() && one.m_votes == 0);
+    return one.m_votes;
+  };
+  // height 2005 is to be settled
+  EXPECT_EQ(votes(boost::none, 0), 0);
+  EXPECT_EQ(votes(boost::none, 36000), 1);
+  EXPECT_EQ(votes(block_ref{2005, make_block(2005)}, 0), 1);
+  EXPECT_EQ(votes(block_ref{2010, make_block(2010)}, 0), 1);
+  EXPECT_EQ(votes(block_ref{1405, make_block(1405)}, 0), 1);
+  // more than 600 blocks back, it says nothing
+  EXPECT_EQ(votes(block_ref{1404, make_block(1404)}, 0), 0);
+  EXPECT_EQ(votes(block_ref{1404, make_block(1404)}, 36000), 1);
+  EXPECT_EQ(votes(block_ref{100, make_block(100)}, 0), 0);
+  // the signers are to go on with another chain, or with a block that this ombred does not have yet
+  EXPECT_EQ(votes(block_ref{2005, make_block(2005, 1)}, 0), 0);
+  EXPECT_EQ(votes(block_ref{2005, make_block(2005, 1)}, 36000), 0);
+  EXPECT_EQ(votes(block_ref{2011, make_block(2011)}, 36000), 0);
+
+  // without a long pause it does not matter
+  network net(1);
+  member &one = *net.members[0];
+  one.m_signer.set_pause({}, block_ref{3, make_block(3, 1)});
+  net.mine(600);
+  net.wait(100);
+  EXPECT_EQ(one.m_votes, 1);
+}
+
+TEST(checkpoint_signer, a_new_list_is_no_long_pause)
+{
+  // the contract of list 2 was made long before its first height, and the old list has decided until then
+  network net(1, {make_list(), make_list(2, 1000, 6000)});
+  member &one = *net.members[0];
+  one.m_final = 995;
+  net.mine(1005);
+  net.wait(100);
+  EXPECT_EQ(net.algorand.contracts.at(6000).latest.height, 0u);
+  EXPECT_EQ(one.m_votes, 1);
+  EXPECT_TRUE(one.m_last_vote == (block_ref{1000, make_block(1000)}));
+}
+
+TEST(checkpoint_signer, says_that_ombred_refuses_a_chain)
+{
+  network net(1);
+  member &one = *net.members[0];
+  net.mine(10);
+  one.m_refused = 700;
+  net.wait(100);
+  EXPECT_EQ(one.m_votes, 1); // he votes for his chain
+  EXPECT_FALSE(one.m_troubles.empty());
+  one.m_refused = 0;
+  net.wait(1);
+  EXPECT_TRUE(one.m_troubles.empty());
 }
 
 TEST(checkpoint_signer, does_not_ask_all_the_time)

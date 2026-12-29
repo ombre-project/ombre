@@ -42,7 +42,9 @@ protected:
   // all blocks of the test in the order in which generate() has made them; the genesis block is number 0
   static std::vector<cryptonote::block> get_blocks(const std::vector<test_event_entry>& events);
   static cryptonote::signed_checkpoint make_checkpoint(const cryptonote::block& block, const cryptonote::block& prev);
-  static bool check(cryptonote::core& c, const cryptonote::block& top, uint64_t final_height, uint64_t pending_height, size_t alternative_blocks);
+  static bool check(cryptonote::core& c, const cryptonote::block& top, uint64_t final_height, uint64_t pending_height, size_t alternative_blocks, uint64_t refused_height = 0);
+  // a block is firm once this node has had it for so many seconds with five blocks on top
+  static bool set_limit(cryptonote::core& c, uint64_t seconds);
 };
 
 #define SIGNED_CHECKPOINT_TEST(name, ...) \
@@ -90,9 +92,63 @@ SIGNED_CHECKPOINT_TEST(signed_checkpoint_invalid_branch,
   SIGNED_CHECKPOINT_CALLBACK(check_still_works);
 );
 
+// the blocks above a block that cannot go into the main chain do not stay without it
+SIGNED_CHECKPOINT_TEST(signed_checkpoint_no_gap,
+  SIGNED_CHECKPOINT_CALLBACK(sign);
+);
+
 // after somebody has popped the signed block, the chain finds back to it
 SIGNED_CHECKPOINT_TEST(signed_checkpoint_popped,
   SIGNED_CHECKPOINT_CALLBACK(sign_and_pop);
   SIGNED_CHECKPOINT_CALLBACK(check_other_chain);
   SIGNED_CHECKPOINT_CALLBACK(check_back);
+);
+
+// The reorganization limit, with five blocks in place of 600. Work alone undoes five blocks, but not six
+SIGNED_CHECKPOINT_TEST(reorg_limit_work,
+  SIGNED_CHECKPOINT_CALLBACK(begin);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched);
+  SIGNED_CHECKPOINT_CALLBACK(check_refused);
+  SIGNED_CHECKPOINT_CALLBACK(check_goes_on);
+);
+
+// a checkpoint undoes more, on a chain that the node has refused, and on one that it does not know yet
+SIGNED_CHECKPOINT_TEST(reorg_limit_checkpoint,
+  SIGNED_CHECKPOINT_CALLBACK(begin);
+  SIGNED_CHECKPOINT_CALLBACK(sign);
+  SIGNED_CHECKPOINT_CALLBACK(sign_next);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched_again);
+);
+
+// so do the fixed checkpoints of checkpoints.json, even if the node has had the blocks before it has read the file
+SIGNED_CHECKPOINT_TEST(reorg_limit_fixed_checkpoint,
+  SIGNED_CHECKPOINT_CALLBACK(begin);
+  SIGNED_CHECKPOINT_CALLBACK(read_file);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched);
+);
+
+// a node that has not had its chain for long goes by the work
+SIGNED_CHECKPOINT_TEST(reorg_limit_young_node,
+  SIGNED_CHECKPOINT_CALLBACK(begin);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched);
+);
+
+// when the last blocks go, those under them stay as old as they are: after a switch, and when somebody pops them
+SIGNED_CHECKPOINT_TEST(reorg_limit_after_a_switch,
+  SIGNED_CHECKPOINT_CALLBACK(begin);
+  SIGNED_CHECKPOINT_CALLBACK(look);
+  SIGNED_CHECKPOINT_CALLBACK(check_refused);
+);
+SIGNED_CHECKPOINT_TEST(reorg_limit_after_a_pop,
+  SIGNED_CHECKPOINT_CALLBACK(begin_and_pop);
+  SIGNED_CHECKPOINT_CALLBACK(look);
+  SIGNED_CHECKPOINT_CALLBACK(check_refused);
+);
+
+// a chain with an invalid block costs the node nothing, not even the time for which it has had its own
+SIGNED_CHECKPOINT_TEST(reorg_limit_invalid_branch,
+  bool check_block_verification_context(const cryptonote::block_verification_context& bvc, size_t event_idx, const cryptonote::block& blk) { return true; }
+  SIGNED_CHECKPOINT_CALLBACK(begin);
+  SIGNED_CHECKPOINT_CALLBACK(check_not_switched);
+  SIGNED_CHECKPOINT_CALLBACK(check_refused);
 );

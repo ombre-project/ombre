@@ -297,8 +297,8 @@ def go_on(seconds=40):
     began, height = time.monotonic(), (judge.height() - 6) // 5 * 5
 
     def done():
-        record = bytes.fromhex(judge.rpc("get_checkpoint", {})["record"])
-        return judge.info()["checkpoint_height"] == height and record[90] >= 3
+        # The height first: before the first checkpoint there is no record, and it may come between the two questions.
+        return judge.info()["checkpoint_height"] == height and bytes.fromhex(judge.rpc("get_checkpoint", {})["record"])[90] >= 3
 
     return until(done, seconds) and f"height {height} after {time.monotonic() - began:.1f} s"
 

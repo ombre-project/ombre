@@ -26,6 +26,8 @@
 // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+#include <thread>
+
 #include "chaingen.h"
 #include "signed_checkpoints.h"
 
@@ -67,7 +69,14 @@ signed_checkpoint signed_checkpoint_base::make_checkpoint(const block& b, const 
   return {1, FAKECHAIN, get_block_height(b), get_block_hash(b), get_block_height(prev), get_block_hash(prev)};
 }
 
-bool signed_checkpoint_base::check(core& c, const block& top, uint64_t final_height, uint64_t pending_height, size_t alternative_blocks)
+bool signed_checkpoint_base::set_limit(core& c, uint64_t seconds)
+{
+  c.get_blockchain_storage().get_watch().set_limit(5, seconds);
+  c.watch_chain(true);
+  return true;
+}
+
+bool signed_checkpoint_base::check(core& c, const block& top, uint64_t final_height, uint64_t pending_height, size_t alternative_blocks, uint64_t refused_height)
 {
   DEFINE_TESTS_ERROR_CONTEXT("signed_checkpoint_base::check");
   boost::optional<signed_checkpoint> last_final, pending;
@@ -78,6 +87,7 @@ bool signed_checkpoint_base::check(core& c, const block& top, uint64_t final_hei
   CHECK_EQ(final_height, c.get_final_checkpoint_height());
   CHECK_EQ(pending_height, (pending ? pending->height : 0));
   CHECK_EQ(alternative_blocks, c.get_alternative_blocks_count());
+  CHECK_EQ(refused_height, c.get_blockchain_storage().get_refused_height());
   return true;
 }
 
@@ -350,6 +360,43 @@ bool signed_checkpoint_invalid_branch::check_still_works(core& c, size_t ev_inde
 }
 
 //-----------------------------------------------------------------------------------------------------
+signed_checkpoint_no_gap::signed_checkpoint_no_gap()
+{
+  REGISTER_CALLBACK_METHOD(signed_checkpoint_no_gap, sign);
+}
+
+bool signed_checkpoint_no_gap::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - ... - 5 - 6 - ... - 15
+  //                  \ 16(6) - 17(7), whose miner takes too much - 18(8) - 19(9)* - 20 - 21(11)
+  //                          |                                           \ 22(9) - 23(10)
+  //                           \ 24(7) - 25(8)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 15);
+  const std::vector<block> branch = add_blocks(events, generator, miner, main_chain[5], 1);
+  add_bad_block(events, generator, miner, branch[1]);
+  const std::vector<block> bad = add_blocks(events, generator, miner, boost::get<block>(events.back()), 4);
+  add_blocks(events, generator, miner, bad[1], 2);
+  add_blocks(events, generator, miner, branch[1], 2);
+  DO_CALLBACK(events, "sign");
+  return true;
+}
+
+bool signed_checkpoint_no_gap::sign(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signed_checkpoint_no_gap::sign");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(check(c, blocks[15], 0, 0, 10));
+  CHECK_TEST_CONDITION(checkpoint_state::pending == c.follow_signed_checkpoint(make_checkpoint(blocks[19], blocks[5])));
+  // blocks 16, 24 and 25 are left
+  CHECK_TEST_CONDITION(check(c, blocks[15], 0, 9, 3));
+  for (const size_t number : {16, 24, 25})
+    CHECK_TEST_CONDITION(c.have_block(get_block_hash(blocks[number])));
+  return true;
+}
+
+//-----------------------------------------------------------------------------------------------------
 signed_checkpoint_popped::signed_checkpoint_popped()
 {
   REGISTER_CALLBACK_METHOD(signed_checkpoint_popped, sign_and_pop);
@@ -392,4 +439,316 @@ bool signed_checkpoint_popped::check_other_chain(core& c, size_t ev_index, const
 bool signed_checkpoint_popped::check_back(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
 {
   return check(c, get_blocks(events)[9], 8, 0, 0);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_work::reorg_limit_work()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_work, begin);
+  REGISTER_CALLBACK_METHOD(reorg_limit_work, check_switched);
+  REGISTER_CALLBACK_METHOD(reorg_limit_work, check_refused);
+  REGISTER_CALLBACK_METHOD(reorg_limit_work, check_goes_on);
+}
+
+bool reorg_limit_work::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - ... - 5 - 6 - ... - 10
+  //                 |\ 11(6) - ... - 16(11) | then 25(12) - 26(13) - 27(14)
+  //                  \ 17(6) - ... - 24(13)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 10);
+  DO_CALLBACK(events, "begin");
+  const std::vector<block> branch = add_blocks(events, generator, miner, main_chain[5], 6);
+  DO_CALLBACK(events, "check_switched");
+  add_blocks(events, generator, miner, main_chain[5], 8);
+  DO_CALLBACK(events, "check_refused");
+  add_blocks(events, generator, miner, branch[6], 3);
+  DO_CALLBACK(events, "check_goes_on");
+  return true;
+}
+
+bool reorg_limit_work::begin(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return set_limit(c, 0) && check(c, get_blocks(events)[10], 0, 0, 0);
+}
+
+bool reorg_limit_work::check_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  c.watch_chain(true);
+  return check(c, get_blocks(events)[16], 0, 0, 5);
+}
+
+bool reorg_limit_work::check_refused(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // from the same block, but now this would be the sixth one
+  return check(c, get_blocks(events)[16], 0, 0, 5 + 8, 13);
+}
+
+bool reorg_limit_work::check_goes_on(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // our chain has more work again
+  return check(c, get_blocks(events)[27], 0, 0, 5 + 8);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_checkpoint::reorg_limit_checkpoint()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_checkpoint, begin);
+  REGISTER_CALLBACK_METHOD(reorg_limit_checkpoint, sign);
+  REGISTER_CALLBACK_METHOD(reorg_limit_checkpoint, sign_next);
+  REGISTER_CALLBACK_METHOD(reorg_limit_checkpoint, check_switched_again);
+}
+
+bool reorg_limit_checkpoint::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - 2 - ... - 12
+  //        \ 13(2) - ... - 20(9)* - 21 - ... - 25(14) | then 26(15) - ... - 28(17)
+  //                             \ 29(10) - 30(11)*
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 12);
+  DO_CALLBACK(events, "begin");
+  const std::vector<block> branch = add_blocks(events, generator, miner, main_chain[1], 13);
+  DO_CALLBACK(events, "sign");
+  add_blocks(events, generator, miner, branch[13], 3);
+  DO_CALLBACK(events, "sign_next");
+  add_blocks(events, generator, miner, branch[8], 2);
+  DO_CALLBACK(events, "check_switched_again");
+  return true;
+}
+
+bool reorg_limit_checkpoint::begin(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return set_limit(c, 0) && check(c, get_blocks(events)[12], 0, 0, 0);
+}
+
+bool reorg_limit_checkpoint::sign(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("reorg_limit_checkpoint::sign");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(check(c, blocks[12], 0, 0, 13, 14));
+  CHECK_TEST_CONDITION(checkpoint_state::final == c.follow_signed_checkpoint(make_checkpoint(blocks[20], blocks[1])));
+  return check(c, blocks[25], 9, 0, 0);
+}
+
+bool reorg_limit_checkpoint::sign_next(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("reorg_limit_checkpoint::sign_next");
+  const std::vector<block> blocks = get_blocks(events);
+  c.watch_chain(true);
+  CHECK_TEST_CONDITION(checkpoint_state::pending == c.follow_signed_checkpoint(make_checkpoint(blocks[30], blocks[20])));
+  return check(c, blocks[28], 9, 11, 0);
+}
+
+bool reorg_limit_checkpoint::check_switched_again(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // eight blocks are gone, and two have come instead
+  return check(c, get_blocks(events)[30], 11, 0, 0);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_fixed_checkpoint::reorg_limit_fixed_checkpoint()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_fixed_checkpoint, begin);
+  REGISTER_CALLBACK_METHOD(reorg_limit_fixed_checkpoint, read_file);
+  REGISTER_CALLBACK_METHOD(reorg_limit_fixed_checkpoint, check_switched);
+}
+
+bool reorg_limit_fixed_checkpoint::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - 2 - 3 - ... - 12
+  //            \ 13(3) - 14 - 15 - 16(6)* - 17 - 18(8)* - ... - 24(14) | then 25(15)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 12);
+  DO_CALLBACK(events, "begin");
+  const std::vector<block> branch = add_blocks(events, generator, miner, main_chain[2], 12);
+  DO_CALLBACK(events, "read_file");
+  add_blocks(events, generator, miner, branch[12], 1);
+  DO_CALLBACK(events, "check_switched");
+  return true;
+}
+
+bool reorg_limit_fixed_checkpoint::begin(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return set_limit(c, 0) && check(c, get_blocks(events)[12], 0, 0, 0);
+}
+
+bool reorg_limit_fixed_checkpoint::read_file(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("reorg_limit_fixed_checkpoint::read_file");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(check(c, blocks[12], 0, 0, 12, 14));
+  checkpoints points;
+  for (const block &b : {blocks[16], blocks[18]})
+    CHECK_TEST_CONDITION(points.add_checkpoint(get_block_height(b), epee::string_tools::pod_to_hex(get_block_hash(b))));
+  Blockchain &chain = c.get_blockchain_storage();
+  chain.set_checkpoints(checkpoints(points));
+  chain.check_against_checkpoints(points, true);
+  // Both are under the top block, and the first one takes the chain back beyond the second
+  return check(c, blocks[3], 0, 0, 12, 14);
+}
+
+bool reorg_limit_fixed_checkpoint::check_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return check(c, get_blocks(events)[25], 0, 0, 0);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_young_node::reorg_limit_young_node()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_young_node, begin);
+  REGISTER_CALLBACK_METHOD(reorg_limit_young_node, check_switched);
+}
+
+bool reorg_limit_young_node::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - 2 - ... - 10
+  //        \ 11(2) - ... - 20(11)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 10);
+  DO_CALLBACK(events, "begin");
+  add_blocks(events, generator, miner, main_chain[1], 10);
+  DO_CALLBACK(events, "check_switched");
+  return true;
+}
+
+bool reorg_limit_young_node::begin(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return set_limit(c, 3600) && check(c, get_blocks(events)[10], 0, 0, 0);
+}
+
+bool reorg_limit_young_node::check_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return check(c, get_blocks(events)[20], 0, 0, 9);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_after_a_switch::reorg_limit_after_a_switch()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_after_a_switch, begin);
+  REGISTER_CALLBACK_METHOD(reorg_limit_after_a_switch, look);
+  REGISTER_CALLBACK_METHOD(reorg_limit_after_a_switch, check_refused);
+}
+
+bool reorg_limit_after_a_switch::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - ... - 7 - 8 - 9 - 10
+  //                 |    \ 11(9) - ... - 17(15)
+  //                  \ 18(8) - ... - 26(16)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 10);
+  DO_CALLBACK(events, "begin");
+  add_blocks(events, generator, miner, main_chain[8], 7);
+  DO_CALLBACK(events, "look");
+  add_blocks(events, generator, miner, main_chain[7], 9);
+  DO_CALLBACK(events, "check_refused");
+  return true;
+}
+
+bool reorg_limit_after_a_switch::begin(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // the first ten blocks have been there for two seconds
+  set_limit(c, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+  c.watch_chain(true);
+  return check(c, get_blocks(events)[10], 0, 0, 0);
+}
+
+bool reorg_limit_after_a_switch::look(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  c.watch_chain(true);
+  return check(c, get_blocks(events)[17], 0, 0, 2);
+}
+
+bool reorg_limit_after_a_switch::check_refused(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // Block 8 has the new ones on top, and it is as old as before. So it stays.
+  return check(c, get_blocks(events)[17], 0, 0, 2 + 9, 16);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_after_a_pop::reorg_limit_after_a_pop()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_after_a_pop, begin_and_pop);
+  REGISTER_CALLBACK_METHOD(reorg_limit_after_a_pop, look);
+  REGISTER_CALLBACK_METHOD(reorg_limit_after_a_pop, check_refused);
+}
+
+bool reorg_limit_after_a_pop::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 - ... - 7 - 8 - 9 - 10 | down to 8, then 11(9) - ... - 17(15)
+  //                  \ 18(8) - ... - 26(16)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 10);
+  DO_CALLBACK(events, "begin_and_pop");
+  add_blocks(events, generator, miner, main_chain[8], 7);
+  DO_CALLBACK(events, "look");
+  add_blocks(events, generator, miner, main_chain[7], 9);
+  DO_CALLBACK(events, "check_refused");
+  return true;
+}
+
+bool reorg_limit_after_a_pop::begin_and_pop(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  set_limit(c, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(2100));
+  c.watch_chain(true);
+  c.get_blockchain_storage().pop_blocks(2);
+  return check(c, get_blocks(events)[8], 0, 0, 0);
+}
+
+bool reorg_limit_after_a_pop::look(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  c.watch_chain(true);
+  return check(c, get_blocks(events)[17], 0, 0, 0);
+}
+
+bool reorg_limit_after_a_pop::check_refused(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return check(c, get_blocks(events)[17], 0, 0, 9, 16);
+}
+
+//-----------------------------------------------------------------------------------------------------
+reorg_limit_invalid_branch::reorg_limit_invalid_branch()
+{
+  REGISTER_CALLBACK_METHOD(reorg_limit_invalid_branch, begin);
+  REGISTER_CALLBACK_METHOD(reorg_limit_invalid_branch, check_not_switched);
+  REGISTER_CALLBACK_METHOD(reorg_limit_invalid_branch, check_refused);
+}
+
+bool reorg_limit_invalid_branch::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - ... - 3 - 4 - 5 - 6 - ... - 10
+  //              \         \ 11(6) - ... - 15(10) - 16(11), whose miner takes too much
+  //               \ 17(4) - ... - 24(11)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, genesis, 10);
+  DO_CALLBACK(events, "begin");
+  add_bad_block(events, generator, miner, add_blocks(events, generator, miner, main_chain[5], 5)[5]);
+  DO_CALLBACK(events, "check_not_switched");
+  add_blocks(events, generator, miner, main_chain[3], 8);
+  DO_CALLBACK(events, "check_refused");
+  return true;
+}
+
+bool reorg_limit_invalid_branch::begin(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return set_limit(c, 0) && check(c, get_blocks(events)[10], 0, 0, 0);
+}
+
+bool reorg_limit_invalid_branch::check_not_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // the node has tried it, and its own chain is back
+  return check(c, get_blocks(events)[10], 0, 0, 5);
+}
+
+bool reorg_limit_invalid_branch::check_refused(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return check(c, get_blocks(events)[10], 0, 0, 5 + 8, 11);
 }

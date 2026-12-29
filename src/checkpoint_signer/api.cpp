@@ -429,7 +429,7 @@ namespace checkpoint_signer
     else if (response.height > 0)
     {
       m_troubles.clear("ombred");
-      result = {response.height - 1, response.synchronized, response.checkpoint_height, response.checkpoint_pending};
+      result = {response.height - 1, response.synchronized, response.checkpoint_height, response.checkpoint_pending, response.refused_height, response.followed_time};
       return true;
     }
     return false;

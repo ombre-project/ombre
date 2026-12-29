@@ -112,7 +112,15 @@ int main(int argc, char* argv[])
     GENERATE_AND_PLAY(signed_checkpoint_known_branch);
     GENERATE_AND_PLAY(signed_checkpoint_refused);
     GENERATE_AND_PLAY(signed_checkpoint_invalid_branch);
+    GENERATE_AND_PLAY(signed_checkpoint_no_gap);
     GENERATE_AND_PLAY(signed_checkpoint_popped);
+    GENERATE_AND_PLAY(reorg_limit_work);
+    GENERATE_AND_PLAY(reorg_limit_checkpoint);
+    GENERATE_AND_PLAY(reorg_limit_fixed_checkpoint);
+    GENERATE_AND_PLAY(reorg_limit_young_node);
+    GENERATE_AND_PLAY(reorg_limit_after_a_switch);
+    GENERATE_AND_PLAY(reorg_limit_after_a_pop);
+    GENERATE_AND_PLAY(reorg_limit_invalid_branch);
     GENERATE_AND_PLAY(gen_ring_signature_1);
     GENERATE_AND_PLAY(gen_ring_signature_2);
     //GENERATE_AND_PLAY(gen_ring_signature_big); // Takes up to XXX hours (if CRYPTONOTE_MINED_MONEY_UNLOCK_WINDOW == 10)

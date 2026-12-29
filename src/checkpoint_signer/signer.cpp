@@ -198,7 +198,50 @@ namespace checkpoint_signer
       m_troubles.clear("progress");
   }
   //---------------------------------------------------------------------------
-  bool signer::is_on_main_chain(uint64_t height, const crypto::hash &hash)
+  void signer::set_pause(const pause_limit &limit, const boost::optional<block_ref> &confirmed)
+  {
+    m_pause = limit;
+    m_confirmed = confirmed;
+  }
+  //---------------------------------------------------------------------------
+  bool signer::is_long_pause(const contract_state &state, const node::info &info, uint64_t round) const
+  {
+    return round > std::max(state.latest.height, info.final_height) + m_pause.blocks;
+  }
+  //---------------------------------------------------------------------------
+  bool signer::check_pause(const contract_state &state, const node::info &info, uint64_t round, clock::time_point now) const
+  {
+    if (!is_long_pause(state, info, round))
+    {
+      m_troubles.clear("pause");
+      return true;
+    }
+
+    const uint64_t decided = std::max(state.latest.height, info.final_height);
+    const bool old = m_confirmed && m_confirmed->height + m_pause.blocks < round; // so is every block up to the last decision
+    if (m_confirmed && !old)
+    {
+      if (is_on_main_chain(m_confirmed->height, m_confirmed->hash))
+      {
+        m_troubles.clear("pause");
+        return true;
+      }
+      m_troubles.set("pause", "After the long pause since height " + std::to_string(decided) + ", this signer does not vote: ombred does not have the confirmed " +
+          to_text(m_confirmed->height, m_confirmed->hash) + " on its main chain.", now);
+      return false;
+    }
+    if (info.followed_time >= m_pause.seconds)
+    {
+      m_troubles.clear("pause");
+      return true;
+    }
+    m_troubles.set("pause", "After the long pause since height " + std::to_string(decided) + ", this signer does not vote yet: ombred has not followed its chain block "
+        "by block for long enough. " + (old ? "The confirmed block is too old. " : "") + "It takes another " + std::to_string((m_pause.seconds - info.followed_time + 3599) / 3600) +
+        " h, or --confirm-block, see docs/CHECKPOINT_SIGNER.md.", now);
+    return false;
+  }
+  //---------------------------------------------------------------------------
+  bool signer::is_on_main_chain(uint64_t height, const crypto::hash &hash) const
   {
     crypto::hash found;
     return m_node.get_block_hash(height, found) && found == hash;
@@ -251,10 +294,16 @@ namespace checkpoint_signer
       m_troubles.set("sync", "ombred is not synchronized, so this signer does not vote", now);
     else
       m_troubles.clear("sync");
+    if (info.refused_height)
+      m_troubles.set("refused", "ombred refuses a chain with more work, up to height " + std::to_string(info.refused_height) + ". Compare your chain with the other signers.", now);
+    else
+      m_troubles.clear("refused");
+    if (!is_long_pause(*m_state, info, round))
+      m_troubles.clear("pause");
 
     // The state must be of this turn: three others may have settled it already, and then this vote is not needed
     if (fresh && m_read >= m_my_turn && m_state->latest.height < round && info.synchronized)
-      vote(*list, number, now);
+      vote(*list, number, info, now);
   }
   //---------------------------------------------------------------------------
   void signer::read_contract(const signer_list &list, clock::time_point now)
@@ -340,8 +389,10 @@ namespace checkpoint_signer
     }
   }
   //---------------------------------------------------------------------------
-  void signer::vote(const signer_list &list, size_t number, clock::time_point now)
+  void signer::vote(const signer_list &list, size_t number, const node::info &info, clock::time_point now)
   {
+    if (!check_pause(*m_state, info, m_round, now))
+      return;
     block_ref block{m_round, {}};
     if (!m_node.get_block_hash(m_round, block.hash))
       return;

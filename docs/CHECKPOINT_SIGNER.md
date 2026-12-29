@@ -144,10 +144,36 @@ begins, every ten minutes while it lasts, and when it is over.
 | `ombred is not synchronized` | It follows decisions, but does not vote. |
 | `… which ombred does not have on its main chain yet` | The others have decided on a block that your node does not know. If this lasts, your node is cut off, or the block is held back. |
 | `ombred refuses the signers' decision` | Your node is on a wrong chain, or somebody has the keys of three signers. Talk to the others. |
+| `ombred refuses a chain with more work …` | Somebody mines a chain that goes far back, or your node is on the wrong one. Compare your chain with the others. The signer votes for yours, and three votes decide between the two. |
+| `After the long pause since height …` | See below. |
 | `This signer does not sign …` | It has signed another block for this height. Talk to the others. |
 | `The signers have not decided on any block since height …` | For ten blocks or more, fewer than three have voted for the same block. Look into the other signers' logs. |
 | `Another key signs for the Algorand account …` | Somebody else has your key. |
 | `The Algorand account … has …` | Less than 5 ALGO are left, which is about a month. |
+
+## After a long pause
+
+Nothing has been decided for more than 600 blocks, about ten hours: Algorand was
+down, or three signers were. The next decision takes all nodes along, even those
+that have refused its chain. So a signer whose `ombred` was off meanwhile must
+not vote for whatever chain it has found since.
+
+* If your `ombred` has been running all the time, there is nothing to do.
+  `status` says for how long it has followed its chain. After ten hours, the
+  signer votes.
+* If it has not, the signer waits until the ten hours are over, or for you.
+  `status` prints a block of your chain:
+
+  ```text
+  If the other signers have the same block there: --confirm-block=123455:HASH
+  ```
+
+  Ask them on another way than Ombre's network. If it is the same block, put
+  `confirm-block=123455:HASH` into the configuration and start the program again.
+  It counts for the next 600 blocks only, so the line may stay there.
+* If the others have another block, confirm nothing. Somebody has a false chain.
+  Find out who, and let his node change over with `checkpoints.json`:
+  [When your node raises the alarm](SIGNED_CHECKPOINTS.md#when-your-node-raises-the-alarm).
 
 ## Keys
 

@@ -59,6 +59,8 @@ namespace checkpoint_signer
       bool synchronized;
       uint64_t final_height;    //!< of the last final checkpoint, 0 if there is none
       uint64_t pending_height;  //!< of a newer one whose block ombred does not have yet, 0 if there is none
+      uint64_t refused_height;  //!< of a chain with more work that ombred refuses, 0 if there is none
+      uint64_t followed_time;   //!< for how many seconds ombred has followed its chain block by block
     };
 
     virtual ~node() = default;
@@ -158,6 +160,13 @@ namespace checkpoint_signer
     static constexpr uint64_t BLOCKS = 5;               //!< from one checkpoint to the next, and on top of it before the vote
     static constexpr std::chrono::seconds TURN{10};     //!< the signers vote one after the other, so that three votes are enough
 
+    //! when the signers have not decided for so many blocks, one votes only if his ombred has followed the chain for so long
+    struct pause_limit
+    {
+      uint64_t blocks = OMBRE_REORG_LIMIT_BLOCKS;
+      uint64_t seconds = OMBRE_REORG_LIMIT_SECONDS;
+    };
+
     /**
      * @brief the height that is to be settled: the highest multiple of 5 with at least five blocks on top of it
      *
@@ -178,6 +187,13 @@ namespace checkpoint_signer
      */
     signer(node &ombred, contract &algorand, troubles &complaints, signed_file &file, const signer_key_pair &key,
         cryptonote::network_type nettype, std::vector<cryptonote::signer_list> lists, clock::duration turn = TURN);
+
+    /**
+     * @brief sets what a long pause is, for tests, and the block that the signer's operator has named after one
+     *
+     * @param confirmed a block of the chain that the signers are to go on with, if he has named one
+     */
+    void set_pause(const pause_limit &limit, const boost::optional<block_ref> &confirmed);
 
     /**
      * @brief looks at ombred, and at the contract if it is time, and does what there is to do
@@ -210,11 +226,25 @@ namespace checkpoint_signer
      */
     void check_progress(const cryptonote::signer_list &list, const contract_state &state, uint64_t round, clock::time_point now) const;
 
+    /**
+     * @brief whether this signer may vote as far as his ombred's chain is concerned; it says so if not
+     *
+     * Work alone does not make a node undo more than 600 blocks that it has had for ten hours, but a checkpoint does. So the
+     * first decision after a long pause takes all nodes along, even those that have refused its chain. An ombred that was off,
+     * or that has just switched, may be on such a chain. One that has seen the last ten hours has refused it, too.
+     *
+     * @param round the height that is to be settled now
+     */
+    bool check_pause(const contract_state &state, const node::info &info, uint64_t round, clock::time_point now) const;
+
+    //! whether the last decision is that long ago; the first ones of a new list follow the last ones of the old list
+    bool is_long_pause(const contract_state &state, const node::info &info, uint64_t round) const;
+
   private:
     void read_contract(const cryptonote::signer_list &list, clock::time_point now);
     void follow(const cryptonote::signer_list &list, size_t number, const cryptonote::signed_checkpoint &decision, const node::info &info, clock::time_point now);
-    void vote(const cryptonote::signer_list &list, size_t number, clock::time_point now);
-    bool is_on_main_chain(uint64_t height, const crypto::hash &hash);
+    void vote(const cryptonote::signer_list &list, size_t number, const node::info &info, clock::time_point now);
+    bool is_on_main_chain(uint64_t height, const crypto::hash &hash) const;
 
     node &m_node;
     contract &m_contract;
@@ -224,6 +254,8 @@ namespace checkpoint_signer
     const uint8_t m_network;
     const std::vector<cryptonote::signer_list> m_lists;
     const clock::duration m_turn;
+    pause_limit m_pause;
+    boost::optional<block_ref> m_confirmed;
 
     uint64_t m_round;                             //!< the height that is to be settled; 0 until ombred is synchronized
     clock::time_point m_my_turn;                  //!< when this signer votes on it

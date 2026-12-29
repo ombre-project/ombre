@@ -533,6 +533,8 @@ bool t_rpc_command_executor::show_status() {
     str << ", checkpoint " << ires.checkpoint_height;
   if (ires.checkpoint_pending)
     str << ", checkpoint " << ires.checkpoint_pending << " pending";
+  if (ires.refused_height)
+    str << ", refusing a chain with more work up to height " << ires.refused_height;
 
   // restricted RPC does not disclose start time
   if (ires.start_time)

@@ -590,6 +590,7 @@ void Blockchain::pop_blocks(uint64_t nblocks)
 
   CHECK_AND_ASSERT_THROW_MES(update_next_cumulative_weight_limit(), "Error updating next cumulative weight limit");
   settle_signed_checkpoints();
+  m_watch.forget_from(m_db->height(), get_main_chain());
 
   if (stop_batch)
     m_db->batch_stop();
@@ -1168,16 +1169,19 @@ bool Blockchain::switch_to_alternative_blockchain(std::list<block_extended_info>
       // just the latter (because the rollback was done above).
       rollback_blockchain_switching(disconnected_chain, split_height);
 
+      // Ombre: this block goes, and all blocks on top of it go with it, also those that are not in `alt_chain`. Otherwise this
+      // node would believe that it has a peer's chain, and would never ask for the missing part. The block may be a good one:
+      // the pool forgets transactions after a week.
       const crypto::hash blkid = cryptonote::get_block_hash(bei.bl);
-      m_db->remove_alt_block(blkid);
-      alt_ch_iter++;
-
-      for(auto alt_ch_to_orph_iter = alt_ch_iter; alt_ch_to_orph_iter != alt_chain.end(); )
+      std::unordered_set<crypto::hash> gone{blkid};
+      for (const auto &chain: get_alternative_chains())
       {
-        const auto &bei = *alt_ch_to_orph_iter++;
-        const crypto::hash blkid = cryptonote::get_block_hash(bei.bl);
-        m_db->remove_alt_block(blkid);
+        const auto failed = std::find(chain.second.begin(), chain.second.end(), blkid); // the last block of a chain comes first
+        if (failed != chain.second.end())
+          gone.insert(chain.second.begin(), failed);
       }
+      for (const crypto::hash &id: gone)
+        m_db->remove_alt_block(id);
       return false;
     }
   }
@@ -1200,6 +1204,8 @@ bool Blockchain::switch_to_alternative_blockchain(std::list<block_extended_info>
       }
     }
   }
+
+  m_watch.forget_from(split_height, get_main_chain());
 
   //removing alt_chain entries from alternative chains container
   for (const auto &bei: alt_chain)
@@ -2184,10 +2190,16 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
     }
 
     // FIXME: is it even possible for a checkpoint to show up not on the main chain?
-    if(is_a_checkpoint)
+    // Ombre: it is, with checkpoints.json. And the node may have had this block before it knew that it is a checkpoint, so
+    // the whole chain counts, not only the block that has just come.
+    const auto checkpoint = std::find_if(alt_chain.begin(), alt_chain.end(), [this](const block_extended_info& one) {
+      const auto point = m_checkpoints.get_points().find(one.height);
+      return point != m_checkpoints.get_points().end() && point->second == get_block_hash(one.bl);
+    });
+    if(checkpoint != alt_chain.end())
     {
       //do reorganize!
-      MGINFO_GREEN("###### REORGANIZE on height: " << alt_chain.front().height << " of " << m_db->height() - 1 << ", checkpoint is found in alternative chain on height " << bei.height);
+      MGINFO_GREEN("###### REORGANIZE on height: " << alt_chain.front().height << " of " << m_db->height() - 1 << ", checkpoint is found in alternative chain on height " << checkpoint->height);
 
       bool r = switch_to_alternative_blockchain(alt_chain, true);
 
@@ -2200,6 +2212,11 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
     {
       // Ombre: this chain left ours below the last final signed checkpoint, so it does not matter how much work it has
       MINFO("Block with id: " << id << " added as alternative on height " << bei.height << ", its chain lacks the final checkpoint at height " << m_final_checkpoint->height);
+      return true;
+    }
+    else if(main_chain_cumulative_difficulty < bei.cumulative_difficulty && alt_chain.front().height <= m_watch.get_firm_height(m_db->height() - 1, get_main_chain()))
+    {
+      refuse_chain(alt_chain.front().height, bei);
       return true;
     }
     else if(main_chain_cumulative_difficulty < bei.cumulative_difficulty) //check if difficulty bigger then in main chain
@@ -4878,11 +4895,10 @@ void Blockchain::check_against_checkpoints(const checkpoints& points, bool enfor
 
   CRITICAL_REGION_LOCAL(m_blockchain_lock);
   stop_batch = m_db->batch_start();
-  const uint64_t blockchain_height = m_db->height();
   for (const auto& pt : pts)
   {
-    // if the checkpoint is for a block we don't have yet, move on
-    if (pt.first >= blockchain_height)
+    // if the checkpoint is for a block we don't have yet, move on. Ombre: or not any more, after the rollback below
+    if (pt.first >= m_db->height())
     {
       continue;
     }
@@ -4894,7 +4910,8 @@ void Blockchain::check_against_checkpoints(const checkpoints& points, bool enfor
       {
         LOG_ERROR("Local blockchain failed to pass a checkpoint, rolling back!");
         std::list<block> empty;
-        rollback_blockchain_switching(empty, pt.first - 2);
+        rollback_blockchain_switching(empty, std::max<uint64_t>(pt.first, 3) - 2); // Ombre: the genesis block stays
+        m_watch.forget_from(m_db->height(), get_main_chain());
       }
       else
       {
@@ -5049,6 +5066,51 @@ void Blockchain::get_followed_checkpoints(boost::optional<signed_checkpoint>& la
   CRITICAL_REGION_LOCAL(m_blockchain_lock);
   last_final = m_final_checkpoint;
   pending = m_pending_checkpoint;
+}
+//------------------------------------------------------------------
+// Ombre: the reorganization limit, see docs/SIGNED_CHECKPOINTS.md
+void Blockchain::watch(bool in_touch)
+{
+  if (!m_watch.tick(chain_watch::clock::now(), in_touch))
+    return;
+  CRITICAL_REGION_LOCAL(m_blockchain_lock);
+  m_watch.look(m_db->height() - 1, get_main_chain());
+}
+//------------------------------------------------------------------
+chain_watch::main_chain Blockchain::get_main_chain() const
+{
+  return [this](uint64_t height) { return height < m_db->height() ? m_db->get_block_hash_from_height(height) : null_hash; };
+}
+//------------------------------------------------------------------
+uint64_t Blockchain::get_followed_time() const
+{
+  CRITICAL_REGION_LOCAL(m_blockchain_lock);
+  return m_watch.get_followed_time(m_db->height() - 1, get_main_chain());
+}
+//------------------------------------------------------------------
+void Blockchain::refuse_chain(uint64_t split_height, const block_extended_info& top)
+{
+  CRITICAL_REGION_LOCAL(m_blockchain_lock);
+  const uint64_t height = m_db->height();
+  const crypto::hash own = m_db->get_block_hash_from_height(split_height);
+  const chain_watch::clock::time_point now = chain_watch::clock::now();
+  const bool again = m_refused.own == own && now - m_refused.logged < std::chrono::minutes(10);
+  MINFO("Block with id: " << get_block_hash(top.bl) << " added as alternative on height " << top.height << ", its chain would undo " << height - split_height << " blocks");
+  if (!again)
+    MCLOG_RED(el::Level::Error, "global", "REORGANIZATION ALARM: refused a chain with more work, up to height " << top.height
+        << ", because it would undo " << height - split_height << " blocks, from height " << split_height << " on, which this node has had for a long time. "
+        "A signed checkpoint decides between the two chains, or you do with the file " JSON_HASH_FILE_NAME ", see docs/SIGNED_CHECKPOINTS.md. "
+        "This node's last block is " << get_tail_id() << " at height " << height - 1);
+  m_refused = {split_height, own, top.height, top.cumulative_difficulty, again ? m_refused.logged : now};
+}
+//------------------------------------------------------------------
+uint64_t Blockchain::get_refused_height() const
+{
+  CRITICAL_REGION_LOCAL(m_blockchain_lock);
+  const uint64_t height = m_db->height();
+  if (m_refused.split_height >= height || m_db->get_block_hash_from_height(m_refused.split_height) != m_refused.own)
+    return 0;
+  return m_refused.work > m_db->get_block_cumulative_difficulty(height - 1) ? m_refused.height : 0;
 }
 //------------------------------------------------------------------
 // returns false if any of the checkpoints loading returns false.

@@ -44,7 +44,7 @@ belong to test wallets whose keys are public (`synthetic_testnet_keys` in
 Every five blocks, five signers agree on a block and sign it, and then no node
 undoes it any more. [SIGNED_CHECKPOINTS.md](SIGNED_CHECKPOINTS.md) explains it.
 **On testnet one person runs all five signers.** `status` in `ombred` names the
-last checkpoint. With `--no-notary` a node goes by the work alone.
+last checkpoint. With `--no-notary` a node does without them.
 
 Everybody can read the contract with the votes from any node of Algorand's
 TestNet, for example at
@@ -97,7 +97,9 @@ too.
    It takes three signers to settle a block. Across four servers (two signers on
    one server and one on each of the other three), losing any single server
    still leaves at least three signers online. If fewer than three are up,
-   checkpoints stop and the chain goes on without them.
+   checkpoints stop and the chain goes on without them. After more than ten hours
+   of this the signers do not start again at once:
+   [After a long pause](CHECKPOINT_SIGNER.md#after-a-long-pause).
 
 ### The launch
 
