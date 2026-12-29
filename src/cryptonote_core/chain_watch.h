@@ -115,8 +115,10 @@ namespace cryptonote
 
     /**
      * @brief reads the file, and writes to this file from now on; without a good one the count begins with 0
+     *
+     * Blocks that are not on the main chain any more do not count, because another program may have changed the database.
      */
-    void load(const std::string &path);
+    void load(const std::string &path, const main_chain &get_hash);
 
     void store();
 

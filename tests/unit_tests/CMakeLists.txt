@@ -86,6 +86,7 @@ set(unit_tests_sources
   serialization.cpp
   sha256.cpp
   signed_checkpoints.cpp
+  signer_bonds.cpp
   slow_memmem.cpp
   subaddress.cpp
   test_tx_utils.cpp

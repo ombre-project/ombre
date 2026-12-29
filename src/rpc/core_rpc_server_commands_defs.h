@@ -88,7 +88,7 @@ namespace cryptonote
 // advance which version they will stop working with
 // Don't go over 32767 for any of these
 #define CORE_RPC_VERSION_MAJOR 3
-#define CORE_RPC_VERSION_MINOR 18
+#define CORE_RPC_VERSION_MINOR 19
 #define MAKE_CORE_RPC_VERSION(major,minor) (((major)<<16)|(minor))
 #define CORE_RPC_VERSION MAKE_CORE_RPC_VERSION(CORE_RPC_VERSION_MAJOR, CORE_RPC_VERSION_MINOR)
 
@@ -2185,11 +2185,29 @@ namespace cryptonote
   {
     struct request_t: public rpc_request_base
     {
+      uint64_t height; // of the block that `signers` is to be about. Without it: the final checkpoint, or the last block
+
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_request_base)
+        KV_SERIALIZE_OPT(height, (uint64_t)0)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<request_t> request;
+
+    struct signer
+    {
+      std::string key;             // public, in hex
+      bool exempt;                 // from a bond
+      bool counts;                 // his signature, for this block
+      std::string bond;            // if it does not: what is wrong with his bond
+
+      BEGIN_KV_SERIALIZE_MAP()
+        KV_SERIALIZE(key)
+        KV_SERIALIZE(exempt)
+        KV_SERIALIZE(counts)
+        KV_SERIALIZE(bond)
+      END_KV_SERIALIZE_MAP()
+    };
 
     struct response_t: public rpc_response_base
     {
@@ -2198,6 +2216,8 @@ namespace cryptonote
       uint64_t checkpoint_pending;
       std::string record;          // of the final one, with all signatures that this node knows, in hex
       uint64_t app_id;             // of the contract on Algorand that the signers vote in
+      uint64_t height;             // of the block that `signers` is about
+      std::vector<signer> signers; // of the list that is in force there, signer 0 first
 
       BEGIN_KV_SERIALIZE_MAP()
         KV_SERIALIZE_PARENT(rpc_response_base)
@@ -2206,6 +2226,8 @@ namespace cryptonote
         KV_SERIALIZE(checkpoint_pending)
         KV_SERIALIZE(record)
         KV_SERIALIZE(app_id)
+        KV_SERIALIZE(height)
+        KV_SERIALIZE(signers)
       END_KV_SERIALIZE_MAP()
     };
     typedef epee::misc_utils::struct_init<response_t> response;
@@ -2215,6 +2237,8 @@ namespace cryptonote
   // node follows at once. It forgets a decision when it stops, unless three signatures have made it complete, so the signer
   // hands over the last one again. A record with the signer's own signature goes to the other nodes, if the checkpoint is
   // final here.
+  // Under a signer list with bonds, the node follows nothing but enough signatures that count, because the contract does not
+  // say whose votes have decided. There, a signature goes to the other nodes while the checkpoint is pending, too.
   struct COMMAND_RPC_SUBMIT_CHECKPOINT
   {
     struct request_t: public rpc_request_base

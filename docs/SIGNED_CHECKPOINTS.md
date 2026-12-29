@@ -1,10 +1,10 @@
 # Ombre signed checkpoints: specification
 
-Version 2, 29 December 2026
+Version 3, 29 December 2026
 
 Every five blocks, five signers agree on one and sign it. With three signatures, no `ombred` undoes it or anything below it: payments are final 6 to 10 minutes after mining. An Algorand contract counts the votes ([315 ALGO a year](https://dev.algorand.co/concepts/transactions/fees/)); Ombre's network carries signatures. Later blocks can be undone; a majority miner can delay checkpoints.
 
-Commits 3.22 to 3.24 brought version 1. Version 2 adds two things: what holds [without checkpoints](#without-checkpoints) and [after a long pause](#after-a-long-pause), both in commit 3.25, and [bonds for outside signers](#bonds-planned). The bonds are planned for commit 3.26, and nothing of them is in the programs yet.
+Commits 3.22 to 3.24 brought version 1, and commit 3.25 what holds [without checkpoints](#without-checkpoints) and [after a long pause](#after-a-long-pause). Commit 3.26 brings [bonds for signers from outside](#bonds). They are for a later list: testnet's has none, and there is no other list yet.
 
 ## Voting and signing
 
@@ -15,7 +15,7 @@ Commits 3.22 to 3.24 brought version 1. Version 2 adds two things: what holds [w
 - **Turns:** signer i (0–4) votes 10 s × ((i + H/5) mod 5) after its `ombred` got block H + 5, unless `latest` has reached H, and only if that `ombred` has `latest` on its main chain.
 - **Signer:** one key for both chains, never rekeyed; believes two of three API operators.
 - **Node:** runs `--keep-alt-blocks` and stays connected to the other signers' nodes.
-- **Follow:** the signer hands each decision to its own `ombred` by `submit_checkpoint`, an RPC that needs `--checkpoint-signer` and an unrestricted port. There it is final or pending (below) at once, but no complete checkpoint: its signatures are still collected.
+- **Follow:** the signer hands each decision to its own `ombred` by `submit_checkpoint`, an RPC that needs `--checkpoint-signer` and an unrestricted port. There it is final or pending (below) at once, but no complete checkpoint: its signatures are still collected. With bonds this is [different](#the-contracts-word-is-not-enough).
 - **Check:** it signs a decision once that `ombred` has its block and `prev_hash` on the main chain, and never two blocks for one height. The same RPC takes the signature.
 - **Body**, 90 bytes, little-endian: `"OMBRNOT1"`, `list` u8, `network` u8 (0 main, 1 test, 2 stage), `height` u64, `hash`, `prev_height` u64, `prev_hash` (the decision before).
 - **Record:** the body, a count u8, then signer number u8 and Ed25519 signature for each, ascending. With three valid signatures it is a complete checkpoint.
@@ -56,7 +56,7 @@ Then the chain with the most work wins, but it does not undo a **firm** block. A
 - **Only in touch:** it counts while it is synchronized and has a peer of the public network with nothing left to fetch. In these hours somebody could have shown it more work, and nobody has.
 - **Marks:** once a minute it marks the top block with the count. When blocks leave the main chain, their marks go, and the last block that stays keeps its time.
 - **Restarts:** `chain_watch.bin`, beside the `lmdb` folder, holds the count, the firm block and the marks of the last ten hours, all with height and hash. It is written every ten minutes, at the end, and when blocks leave the main chain. The time in which the node is off does not count, and a crash costs ten minutes at most.
-- **Checked:** the file has a checksum, and the old one stays until the new one is whole. A mark counts only if its block is on the main chain. Without a good file the node counts from 0, and goes by the work for ten hours.
+- **Checked:** the file has a checksum, and the old one stays until the new one is whole. If a mark or the firm block is not on the main chain when the node starts, it goes. Without a good file the node counts from 0, and goes by the work for ten hours.
 
 ### When your node raises the alarm
 
@@ -75,26 +75,26 @@ A wallet that has seen the old chain stops when more than 100 blocks change. In 
 
 ## After a long pause
 
-If neither the contract nor `ombred` has a decision among the last 600 blocks, the next one takes all nodes along, even those that have refused its chain. A signer whose `ombred` was off in the meantime could vote for the wrong chain. So he votes only if
+If the last decision has more than 600 blocks on top, both in the contract and in `ombred`, the next one takes all nodes along, even those that have refused its chain. A signer whose `ombred` was off in the meantime could vote for the wrong chain. So he votes only if
 
 - his `ombred` has followed its chain block by block for ten hours, by the same count (`followed_time` in `get_info`). This time begins again when more than 100 blocks come or go at once; or
-- his operator has named one of the last 600 blocks with `--confirm-block HEIGHT:HASH`, and `ombred` has it on its main chain. The operators compare it with each other first.
+- his operator has named a block with `--confirm-block HEIGHT:HASH` that `ombred` has on its main chain, with at most 600 blocks on top. The operators compare it with each other first.
 
 ## RPC and Ombre Exchange
 
-`get_info` gets `checkpoint_height` and `checkpoint_hash` of the last final checkpoint, and `checkpoint_pending`, the height of a newer, pending one. `get_checkpoint` adds the `record` and the `app_id`. For the exchange, a lock is final when:
+`get_info` gets `checkpoint_height` and `checkpoint_hash` of the last final checkpoint, and `checkpoint_pending`, the height of a newer, pending one. `get_checkpoint` adds the `record`, the `app_id`, and the `signers`: for each one his `key`, whether he is `exempt` from a bond, whether his signature `counts` for the block at `height`, and if not, what is wrong with his `bond`. The question may name a `height`. Otherwise it is that of the last final checkpoint, or of the last block. For the exchange, a lock is final when:
 
 1. its block is at or under `checkpoint_height`; with somebody else's node, the block hashes from there to the checkpoint must link up;
-2. three signatures in `record` are valid under the exchange's own copy of the signer list;
+2. three signatures in `record` are valid under the exchange's own copy of the signer list, and [count](#bonds). For this the exchange asks its own node. With somebody else's node, only exempt signers count;
 3. the contract's `latest`, or the decision before it, is this checkpoint. If not, the node is cut off. This check uses the exchange's proxy and can be switched off.
 
-## Bonds (planned)
+## Bonds
 
-An outside signer shows that he holds OMB in outputs that are at least 600 blocks old. Each list names the sum, and the first one 5,000,000. Nobody can take them from him. But from the block in which he spends them, his signatures do not count any more, without a vote and without a release.
+A signer from outside shows that he holds OMB in outputs that are at least 600 blocks old. The list names the sum, and the first one 5,000,000. Nobody can take them from him. But from the block in which he spends them, his signatures do not count any more, without a vote and without a release.
 
-- **List:** `number:first_height:app_id:threshold:bond:signer,signer,…`, with the bond in OMB. A signer is `KEY/exempt` or `KEY/ADDRESS/PROOF`. In a list without a bond, like testnet's, all are exempt.
-- **At least three exempt signers**, so at most two with a bond. Then no checkpoint is complete without an exempt key, and spent bonds cannot stop the checkpoints.
-- **Proof:** a `ReserveProofV2` for up to five outputs of a primary address, with the message `ombre-signer-bond:1:NETWORK:LIST:KEY`. No output and no key image may be in a list twice, because the same coins make a good proof for two signers. `ombred` checks the form when it starts, and the signatures in the proof as soon as it has the outputs.
+- **List:** `number:first_height:app_id:threshold:bond:signer,signer,…`, with the bond in OMB, for eight signers at most. A signer is `KEY/exempt` or `KEY/ADDRESS/PROOF`. In a list without a bond, like testnet's, all are exempt.
+- **At least three exempt signers**, so at most two of five with a bond. Then no checkpoint is complete without an exempt key, and spent bonds cannot stop the checkpoints.
+- **Proof:** a `ReserveProofV2` for up to five outputs of a primary address, with the message `ombre-signer-bond:1:NETWORK:LIST:KEY`. `ombred` does not start if one is not for this address and message. It checks the rest as soon as it has the outputs. No output and no key image may be in a list twice, because the same coins make a good proof for two signers.
 - **A signature counts**, for a block at height H, if the outputs are from H − 600 or below, hold the bond together, and are not spent in a block up to H. This depends only on the chain up to H, so all nodes find the same.
 - **A checkpoint is complete** with three signatures that count. Nodes pass on the others, too, and punish nobody for them.
 
@@ -105,24 +105,33 @@ An outside signer shows that he holds OMB in outputs that are at least 600 block
 - **Not spent:** the signature counts. This is the usual case, one lookup for each output.
 - **Spent:** `ombred` reads the blocks from the top down to H + 1. If one of them spends it, at H + 2 for example, the signature counts. If none does, it was at H or below, at H − 1 for example, and the signature does not count.
 - **Pruned nodes** can do the same. Pruning removes `txs_prunable`, which holds ring signatures and range proofs. The inputs with their key images, the outputs and `spent_keys` stay.
-- **Nobody can keep a node busy with it.** It reads only for a checkpoint with three valid signatures above its last final one, and that takes the keys of three signers. It remembers where a key image was spent. 10,000 blocks with one transaction each take 0.04 s. If H is more than 10,000 blocks deep, which is a week, a spent key image counts as spent up to H.
-- **Out for good:** when outputs are spent at or below the last final checkpoint, the node ignores this signer's signatures without any reading.
+- **Nobody can keep a node busy with it.** It remembers what it has found, and reads no block twice for the same key image. It reads 10,000 blocks at most, which is a week of them. If there are more, a spent key image counts as spent up to H.
 
 ### Judged before the switch
 
-A pending checkpoint is judged when its whole branch is there, before the node switches. So no node ever goes back from a switch because of a bond.
+Three exempt signatures make a complete checkpoint, as in a list without bonds. If it takes a signer with a bond, the three are only a **claim** until the node has their block. So no node ever goes back from a switch because of a bond.
 
-- **What both chains share** is in the database. A key image is spent there if `spent_keys` has it and no block of the main chain above the fork spends it.
-- **The branch** is read up to H, for the outputs and for the key images. The transactions of its blocks are in the pool. If the pool has forgotten one, the node fetches these blocks again, as for every switch.
-- **Too few signatures count:** the node stays where it is, and remembers this for the block, so the same record costs nothing the next time.
-- **One does not block another.** Nobody can judge a checkpoint while its block is missing. So the node keeps the highest pending one of each set of signers. Rule 2 and the handshake go by the last final one.
+- **When the block is there**, on the main chain or in a branch, the node looks at the bonds on the chain that ends with it. If three signatures count, it switches to this chain if it has to. That checks the whole branch, as every switch does, and only then is the checkpoint complete.
+- **What both chains share** is in the database. A key image is spent there if `spent_keys` has it and no block of the main chain above the fork spends it. If more than 10,000 blocks are above the fork, it counts as spent there.
+- **The branch** is read up to H, for the outputs and for the key images. The transactions of its blocks are in the pool. If the pool has forgotten one, nothing is decided yet: the node drops these blocks, and fetches them again.
+- **The height** that is signed must be the one of the block. With another one, the node would look at the wrong part of the chain.
+- **Too few signatures count:** the node stays where it is, and remembers this for the block and the signer. The same signatures cost nothing the next time, and one more makes a new claim.
+- **One does not block another.** The node keeps the highest claim of each set of signers, and passes on three a minute for each set. Whoever signs for blocks that nobody has takes only his own place. Rule 2, the handshake and the stored file go by complete checkpoints.
+- **Out for good:** when outputs are spent at or below the last final checkpoint, the node ignores this signer's signatures without any reading.
 - **Keys of an old list** are good only below the first height of the next one. The first release after that has the old list's last decision compiled in, and then these keys cannot mislead new nodes either.
+
+### The contract's word is not enough
+
+The contract counts votes and knows nothing of bonds. Without bonds, a signer's `ombred` follows every decision, and then he signs it. If it were so with bonds, two outsiders who have spent theirs and somebody with one stolen key could decide on a block of their own chain, and the honest signers would lead all nodes there. So under a list with bonds:
+
+- **`ombred` follows signatures**, and nothing else. `submit_checkpoint` says `pending` until three of them count.
+- **A signer signs** if his `ombred` has the block and `prev_hash` on its main chain, or if he has voted for this block himself. In a fork, his `ombred` may have left it since.
+- **A signer with a bond votes** only while his `ombred` says that it counts.
+- **What remains:** three keys that do not count can still stop the checkpoints with a wrong decision, until a release brings a new list. But they lead no node anywhere.
 
 ### What it means for signers
 
-- `get_checkpoint` says whose signatures count. A signer's program does not vote while his do not. The exchange goes by its own node's word, and with somebody else's node it counts exempt signers only.
-- The contract knows nothing of bonds. Three keys can still stop the checkpoints with a wrong decision, whether they count or not, until a release brings a new list.
-- Any payment from these outputs ends the bond. So a signer takes a new wallet for them, makes the proof, and then freezes the outputs. Everybody can see the address, the outputs and their sum. The next list needs a new proof.
+Any payment from these outputs ends the bond. So a signer takes a new wallet for them, makes the proof, and then freezes the outputs. Everybody can see the address, the outputs and their sum. The next list needs a new proof. [CHECKPOINT_SIGNER.md](CHECKPOINT_SIGNER.md#a-signer-from-outside) has the steps.
 
 ## Failures and keys
 

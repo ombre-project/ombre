@@ -121,6 +121,14 @@ int main(int argc, char* argv[])
     GENERATE_AND_PLAY(reorg_limit_after_a_switch);
     GENERATE_AND_PLAY(reorg_limit_after_a_pop);
     GENERATE_AND_PLAY(reorg_limit_invalid_branch);
+    GENERATE_AND_PLAY(signer_bond_spent_on_the_main_chain);
+    GENERATE_AND_PLAY(signer_bond_spent_on_a_branch);
+    GENERATE_AND_PLAY(signer_bond_before_the_block);
+    GENERATE_AND_PLAY(signer_bond_other_height);
+    GENERATE_AND_PLAY(signer_bond_lost_transaction);
+    GENERATE_AND_PLAY(signer_bond_wrong_branch);
+    GENERATE_AND_PLAY(signer_bond_nobody_vouches);
+    GENERATE_AND_PLAY(signer_bond_out_for_good);
     GENERATE_AND_PLAY(gen_ring_signature_1);
     GENERATE_AND_PLAY(gen_ring_signature_2);
     //GENERATE_AND_PLAY(gen_ring_signature_big); // Takes up to XXX hours (if CRYPTONOTE_MINED_MONEY_UNLOCK_WINDOW == 10)

@@ -28,6 +28,15 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
       signer's slot. Without this, an API that hides the vote and asks for the
       highest fee makes a signer pay again and again. Testnet's contract
       `782320480` stays as it is.
+* [ ] A signer list with bonds (`docs/SIGNED_CHECKPOINTS.md`): at least three
+      signers are exempt. For each of the others, `ombre-wallet-cli` with a
+      synchronized node says of his proof that it is good, holds the bond in
+      total, and has nothing spent: `check_reserve_proof ADDRESS FILE
+      ombre-signer-bond:1:NETWORK:LIST:KEY`. `ombred` starts with the list, which
+      checks the rest. From the list's first height on, `get_checkpoint` says
+      `counts` for all `signers`.
+* [ ] Before the first list with bonds is out, Ombre Exchange goes by `counts`,
+      too, and not by the number of signatures alone.
 
 ## 2. Full Test Suite Gate (All Suites Passing)
 

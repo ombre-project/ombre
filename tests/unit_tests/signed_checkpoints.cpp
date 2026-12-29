@@ -65,6 +65,15 @@ namespace
     return list;
   }
 
+  // signers 3 and 4 are from outside. Whoever only reads the signatures does not know what these texts mean.
+  signer_list make_list_with_bonds(uint8_t number = 1, uint64_t first_height = 0, uint8_t first_key = 0)
+  {
+    signer_list list = make_list(number, first_height, first_key);
+    list.bond = 5000000 * COIN;
+    list.bonds[3] = list.bonds[4] = {"address", "proof"};
+    return list;
+  }
+
   crypto::hash make_hash(uint8_t byte)
   {
     crypto::hash hash;
@@ -161,6 +170,24 @@ namespace
       return add(make_record(checkpoint, signers));
     }
   };
+
+  struct bonds_test: public signed_checkpoints_test
+  {
+    void SetUp() override
+    {
+      ASSERT_TRUE(points.init(TESTNET, {make_list_with_bonds()}));
+    }
+
+    //! the heights and the signers of the claims that nobody has judged yet
+    std::vector<std::pair<uint64_t, std::vector<int>>> get_claims() const
+    {
+      std::vector<std::pair<uint64_t, std::vector<int>>> claims;
+      for (const checkpoint_record &claim : points.get_claims())
+        claims.emplace_back(claim.body.height, signers_of(claim));
+      return claims;
+    }
+  };
+  typedef std::vector<std::pair<uint64_t, std::vector<int>>> claims;
 }
 
 // Whoever reads or writes records in another language can take this one as an example. Python's cryptography package made it.
@@ -278,6 +305,361 @@ TEST(signed_checkpoints, signer_list_from_text)
     "-1:123:456:1:" + key, "7:-1:456:1:" + key, "7:123:x:1:" + key, "7:123:18446744073709551616:1:" + key};
   for (const std::string &text : wrong)
     EXPECT_FALSE(signer_list::from_string(text, list)) << text;
+}
+
+TEST(signed_checkpoints, signer_list_with_bonds_from_text)
+{
+  const std::string a = "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", b = "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394";
+  signer_list list = make_list_with_bonds();
+  ASSERT_TRUE(signer_list::from_string("7:123:456:1:5000000:" + a + "/exempt," + b + "/ADDRESS/PROOF", list));
+  EXPECT_EQ(list.number, 7);
+  EXPECT_EQ(list.first_height, 123);
+  EXPECT_EQ(list.app_id, 456);
+  EXPECT_EQ(list.threshold, 1);
+  EXPECT_EQ(list.bond, 5000000 * COIN);
+  EXPECT_EQ(list.keys, (std::vector<signer_key>{make_keys(0).first, make_keys(1).first}));
+  ASSERT_EQ(list.bonds.size(), 1u);
+  EXPECT_EQ(list.bonds.at(1).address, "ADDRESS");
+  EXPECT_EQ(list.bonds.at(1).proof, "PROOF");
+  // all of them may be exempt, and the most is all there is
+  EXPECT_TRUE(signer_list::from_string("7:123:456:1:1000000000:" + a + "/exempt," + b + "/exempt", list));
+  EXPECT_EQ(list.bond, MONEY_SUPPLY);
+  EXPECT_TRUE(list.bonds.empty());
+  // a list without bonds leaves nothing of what was there before
+  ASSERT_TRUE(signer_list::from_string("7:123:456:1:5:" + b + "/ADDRESS/PROOF", list));
+  ASSERT_TRUE(signer_list::from_string("7:123:456:1:" + a, list));
+  EXPECT_EQ(list.bond, 0u);
+  EXPECT_TRUE(list.bonds.empty());
+
+  const std::vector<std::string> wrong{"7:123:456:1:0:" + a + "/exempt", "7:123:456:1:1000000001:" + a + "/exempt", "7:123:456:1:-5:" + a + "/exempt",
+    "7:123:456:1:x:" + a + "/exempt", "7:123:456:1::" + a + "/exempt", "7:123:456:1:1.5:" + a + "/exempt", "7:123:456:1:18446744074:" + a + "/exempt",
+    "7:123:456:1:5:" + a, "7:123:456:1:5:" + a + "/", "7:123:456:1:5:" + a + "/ADDRESS", "7:123:456:1:5:" + a + "/exempt/", "7:123:456:1:5:" + a + "/a/b/c",
+    "7:123:456:1:5:/exempt", "7:123:456:1:5:", "7:123:456:1:5:" + a + "/exempt,", "7:123:456:1:" + a + "/exempt", "7:123:456:1:" + a + "/ADDRESS/PROOF",
+    "7:123:456:1:5:5:" + a + "/exempt"};
+  for (const std::string &text : wrong)
+  {
+    const bool good = signer_list::from_string(text, list);
+    // three parts are always somebody from outside, and signer_bonds says what is wrong with him
+    EXPECT_EQ(good, text == "7:123:456:1:5:" + a + "/exempt/") << text;
+  }
+}
+
+TEST(signed_checkpoints, possible_lists_with_bonds)
+{
+  signed_checkpoints points;
+  signer_list list = make_list_with_bonds();
+  EXPECT_TRUE(points.init(TESTNET, {list}));
+  EXPECT_TRUE(points.init(TESTNET, {make_list(1, 0), make_list_with_bonds(2, 100, 5), make_list(3, 200)}));
+  // three exempt signers must be left, so that spent bonds cannot stop the checkpoints
+  list.bonds[0] = {"address", "proof"};
+  EXPECT_FALSE(points.init(TESTNET, {list}));
+  list.threshold = 2;
+  EXPECT_TRUE(points.init(TESTNET, {list}));
+  list = make_list_with_bonds();
+  list.bond = 0;
+  EXPECT_FALSE(points.init(TESTNET, {list}));
+  list = make_list_with_bonds();
+  list.bonds[5] = list.bonds[4];
+  list.bonds.erase(4);
+  EXPECT_FALSE(points.init(TESTNET, {list}));
+  // a set of signers has to fit into a byte
+  list = make_list_with_bonds();
+  for (uint8_t i = 5; i < 8; ++i)
+    list.keys.push_back(make_keys(i).first);
+  EXPECT_TRUE(points.init(TESTNET, {list}));
+  list.keys.push_back(make_keys(8).first);
+  EXPECT_FALSE(points.init(TESTNET, {list}));
+  list.bonds.clear();
+  EXPECT_TRUE(points.init(TESTNET, {list}));
+
+  ASSERT_TRUE(points.init(TESTNET, {make_list(1, 50), make_list_with_bonds(2, 100, 5)}));
+  EXPECT_FALSE(points.find_list(49));
+  ASSERT_TRUE(points.find_list(99) && points.find_list(100));
+  EXPECT_TRUE(points.find_list(99)->bonds.empty());
+  EXPECT_EQ(points.find_list(100)->bonds.size(), 2u);
+}
+
+TEST_F(bonds_test, three_exempt_signers_are_enough)
+{
+  // as without bonds: nobody has to look at the chain
+  EXPECT_FALSE(points.may_follow(make_checkpoint(100)));
+  auto outcome = add(make_checkpoint(100), {0, 1, 2});
+  EXPECT_EQ(outcome.what, verdict::complete);
+  EXPECT_EQ(points.get_last(), 100u);
+  EXPECT_TRUE(points.may_follow(make_checkpoint(100)));
+  EXPECT_FALSE(points.may_follow(make_checkpoint(100, 2)));
+  EXPECT_FALSE(points.may_follow(make_checkpoint(105)));
+
+  // the others may be there, too
+  EXPECT_EQ(add(make_checkpoint(105), {0, 1, 2, 3, 4}).what, verdict::complete);
+  EXPECT_EQ(add(make_checkpoint(110), {3}).what, verdict::kept);
+  EXPECT_EQ(add(make_checkpoint(110), {0}).what, verdict::kept);
+  EXPECT_EQ(add(make_checkpoint(110), {1}).what, verdict::claimed);
+  outcome = add(make_checkpoint(110), {2});
+  EXPECT_EQ(outcome.what, verdict::complete);
+  EXPECT_EQ(outcome.relay, make_record(make_checkpoint(110), {0, 1, 2, 3}).to_blob());
+  EXPECT_TRUE(get_claims().empty());
+
+  // without bonds, the word of the node's own signer is enough
+  signed_checkpoints other;
+  ASSERT_TRUE(other.init(TESTNET, {make_list()}));
+  EXPECT_TRUE(other.may_follow(make_checkpoint(100)));
+}
+
+TEST_F(bonds_test, a_claim_waits_for_its_block)
+{
+  const signed_checkpoint checkpoint = make_checkpoint(100);
+  EXPECT_EQ(add(checkpoint, {0}).what, verdict::kept);
+  EXPECT_EQ(add(checkpoint, {3}).what, verdict::kept);
+  EXPECT_TRUE(get_claims().empty());
+  auto outcome = add(checkpoint, {1});
+  EXPECT_EQ(outcome.what, verdict::claimed);
+  ASSERT_TRUE(outcome.complete);
+  EXPECT_TRUE(*outcome.complete == checkpoint);
+  EXPECT_EQ(outcome.relay, make_record(checkpoint, {0, 1, 3}).to_blob());
+  EXPECT_EQ(get_claims(), (claims{{100, {0, 1, 3}}}));
+
+  // it is no checkpoint yet, and the other nodes do not hear of it in the handshake
+  std::string record = "nothing";
+  EXPECT_EQ(points.get_last(&record), 0u);
+  EXPECT_FALSE(points.may_follow(checkpoint));
+  EXPECT_EQ(signers_of(points.find(checkpoint)), (std::vector<int>{0, 1, 3}));
+
+  // the same one again is nothing new, in one piece or in parts
+  for (const auto &again : {make_record(checkpoint, {0, 1, 3}), make_record(checkpoint, {3}), make_record(checkpoint, {0, 1})})
+  {
+    outcome = add(again);
+    EXPECT_EQ(outcome.what, verdict::ignored);
+    EXPECT_TRUE(outcome.relay.empty());
+    EXPECT_FALSE(outcome.complete);
+  }
+
+  // the signatures count
+  points.accept(points.get_claims()[0]);
+  EXPECT_TRUE(get_claims().empty());
+  EXPECT_TRUE(points.may_follow(checkpoint));
+  EXPECT_EQ(points.get_last(&record), 100u);
+  EXPECT_EQ(record, make_record(checkpoint, {0, 1, 3}).to_blob());
+  EXPECT_EQ(add(checkpoint, {4}).what, verdict::ignored);
+  EXPECT_EQ(add(make_checkpoint(95), {0, 1, 2}).what, verdict::ignored);
+}
+
+TEST_F(bonds_test, a_claim_at_once)
+{
+  // a new node, which has no blocks yet, gets it with the first handshake
+  tip = 0;
+  EXPECT_EQ(add(make_checkpoint(1000000), {0, 2, 3, 4}).what, verdict::claimed);
+  EXPECT_EQ(get_claims(), (claims{{1000000, {0, 2, 3, 4}}}));
+  // a wrong signature in it is a wrong one
+  checkpoint_record record = make_record(make_checkpoint(1000005), {0, 3, 4});
+  record.signatures[4][5] ^= 1;
+  EXPECT_EQ(add(record).what, verdict::wrong_signature);
+  EXPECT_EQ(get_claims(), (claims{{1000000, {0, 2, 3, 4}}}));
+}
+
+TEST_F(bonds_test, too_few_signatures_count)
+{
+  const signed_checkpoint checkpoint = make_checkpoint(100);
+  EXPECT_EQ(add(checkpoint, {0, 3, 4}).what, verdict::claimed);
+  points.dismiss(points.get_claims()[0]);
+  EXPECT_TRUE(get_claims().empty());
+  EXPECT_FALSE(points.may_follow(checkpoint));
+  EXPECT_EQ(points.get_last(), 0u);
+  EXPECT_EQ(signers_of(points.find(checkpoint)), (std::vector<int>{0, 3, 4}));
+  // the same signatures do not bring it back
+  EXPECT_EQ(add(checkpoint, {0, 3, 4}).what, verdict::ignored);
+  EXPECT_EQ(add(checkpoint, {3}).what, verdict::ignored);
+  checkpoint_record record = make_record(checkpoint, {0, 4});
+  record.signatures[3] = sign_again(checkpoint, 3, 1);
+  EXPECT_EQ(add(record).what, verdict::ignored);
+  EXPECT_TRUE(get_claims().empty());
+
+  // another one does
+  auto outcome = add(checkpoint, {1});
+  EXPECT_EQ(outcome.what, verdict::claimed);
+  EXPECT_EQ(outcome.relay, make_record(checkpoint, {0, 1, 3, 4}).to_blob());
+  EXPECT_EQ(get_claims(), (claims{{100, {0, 1, 3, 4}}}));
+  points.dismiss(points.get_claims()[0]);
+  // and with the third exempt one there is nothing to judge any more
+  outcome = add(checkpoint, {2});
+  EXPECT_EQ(outcome.what, verdict::complete);
+  EXPECT_EQ(outcome.relay, make_record(checkpoint, {0, 1, 2, 3, 4}).to_blob());
+
+  // what others say about it, when it is over, changes nothing
+  points.accept(make_record(make_checkpoint(95), {0, 3, 4}));
+  points.dismiss(make_record(checkpoint, {0, 3, 4}));
+  EXPECT_EQ(points.get_last(), 100u);
+  EXPECT_TRUE(points.may_follow(checkpoint));
+}
+
+TEST_F(bonds_test, a_place_for_each_set_of_signers)
+{
+  // Signers 3 and 4 have lost their bonds, and somebody has the key of signer 0. He can sign for blocks that never come.
+  tip = 1000;
+  EXPECT_EQ(add(make_checkpoint(1000000000, 9), {0, 3, 4}).what, verdict::claimed);
+  // that costs the others nothing: neither a claim of others, nor a complete checkpoint
+  EXPECT_EQ(add(make_checkpoint(100), {1, 2, 3}).what, verdict::claimed);
+  EXPECT_EQ(add(make_checkpoint(105), {1, 2, 4}).what, verdict::claimed);
+  EXPECT_EQ(get_claims(), (claims{{1000000000, {0, 3, 4}}, {105, {1, 2, 4}}, {100, {1, 2, 3}}}));
+  // the same signers have signed a higher one
+  EXPECT_EQ(add(make_checkpoint(999999999, 9), {0, 3, 4}).what, verdict::ignored);
+  EXPECT_EQ(add(make_checkpoint(95), {1, 2, 3}).what, verdict::ignored);
+  // the next one takes the place of the one before
+  EXPECT_EQ(add(make_checkpoint(110), {1, 2, 3}).what, verdict::claimed);
+  EXPECT_EQ(get_claims(), (claims{{1000000000, {0, 3, 4}}, {110, {1, 2, 3}}, {105, {1, 2, 4}}}));
+  EXPECT_EQ(add(make_checkpoint(115), {0, 1, 2}).what, verdict::complete);
+  EXPECT_EQ(points.get_last(), 115u);
+  EXPECT_EQ(get_claims(), (claims{{1000000000, {0, 3, 4}}}));
+
+  // they cannot take away the signatures for a block that somebody else signs, too
+  EXPECT_EQ(add(make_checkpoint(120), {1}).what, verdict::kept);
+  EXPECT_EQ(add(make_checkpoint(120, 2), {0, 3, 4}).what, verdict::ignored);
+  EXPECT_EQ(add(make_checkpoint(120), {2}).what, verdict::kept);
+  EXPECT_EQ(add(make_checkpoint(120), {0}).what, verdict::complete);
+}
+
+TEST_F(bonds_test, accepted_in_any_order)
+{
+  EXPECT_EQ(add(make_checkpoint(100), {0, 1, 3}).what, verdict::claimed);
+  EXPECT_EQ(add(make_checkpoint(105), {0, 1, 4}).what, verdict::claimed);
+  EXPECT_EQ(add(make_checkpoint(110), {0, 2, 4}).what, verdict::claimed);
+  const std::vector<checkpoint_record> all = points.get_claims();
+  ASSERT_EQ(all.size(), 3u);
+  // the one at 105 settles the one at 100, and leaves the one at 110
+  points.accept(all[1]);
+  EXPECT_EQ(points.get_last(), 105u);
+  EXPECT_EQ(get_claims(), (claims{{110, {0, 2, 4}}}));
+  points.accept(all[2]);
+  points.accept(all[0]);
+  EXPECT_EQ(points.get_last(), 110u);
+  EXPECT_TRUE(get_claims().empty());
+}
+
+TEST_F(bonds_test, three_claims_of_the_same_signers_are_passed_on_per_minute)
+{
+  // One stolen key and two spent bonds must not use up what the others need: neither those who sign claims, too, nor three
+  // exempt signers.
+  for (uint64_t height = 200; height < 230; ++height)
+  {
+    const auto outcome = add(make_checkpoint(height), {0, 3, 4});
+    EXPECT_EQ(outcome.what, verdict::claimed);
+    EXPECT_EQ(outcome.relay.empty(), height >= 203) << height;
+  }
+  for (uint64_t height = 100; height < 105; ++height)
+    EXPECT_EQ(add(make_checkpoint(height), {1, 2, 3}).relay.empty(), height >= 103) << height;
+  EXPECT_FALSE(add(make_checkpoint(105), {1, 2, 4}).relay.empty());
+  for (uint64_t height = 106; height < 116; ++height)
+    EXPECT_EQ(add(make_checkpoint(height), {0, 1, 2}).relay.empty(), height >= 112) << height;
+  EXPECT_EQ(points.get_last(), 115u);
+  // the limit stays when the claims are gone
+  points.settle(make_checkpoint(300), boost::none);
+  EXPECT_TRUE(add(make_checkpoint(301), {0, 3, 4}).relay.empty());
+  now += std::chrono::minutes(1);
+  EXPECT_FALSE(add(make_checkpoint(302), {0, 3, 4}).relay.empty());
+}
+
+TEST_F(bonds_test, stolen_keys_do_not_part_honest_nodes)
+{
+  // Four stolen keys, two of them with a bond, sign new blocks all the time, each one alone and three or four together. A node
+  // cannot be made to pass on more than that. It stays below the number of records that a peer may send within a minute, with
+  // room for those of the honest signers and for complete ones. With a fifth key it would not.
+  std::vector<signed_checkpoints::clock::time_point> relayed;
+  size_t most = 0;
+  uint64_t height = 100;
+  for (int second = 0; second < 130; ++second)
+  {
+    now += std::chrono::seconds(1);
+    for (const uint8_t set : {1, 2, 4, 8, 7, 11, 13, 14, 15})
+    {
+      checkpoint_record record{make_checkpoint(height++, crypto::rand<uint8_t>()), {}};
+      for (uint8_t i = 0; i < 4; ++i)
+        if (set & (1 << i))
+          record.signatures[i + (i > 1)] = sign(record.body, i + (i > 1)); // signers 0, 1, 3 and 4
+      if (!add(record).relay.empty())
+        relayed.push_back(now);
+    }
+    signed_checkpoints::allow(relayed, now, 0); // forgets what is older than a minute
+    most = std::max(most, relayed.size());
+  }
+  EXPECT_EQ(most, 4 * signed_checkpoints::MOST_PER_SIGNER + 5 * signed_checkpoints::MOST_CLAIMS_RELAYED);
+  EXPECT_LE(most, 39u);
+  EXPECT_EQ(signed_checkpoints::MOST_PER_PEER, 60u);
+}
+
+TEST_F(bonds_test, whoever_is_out_does_not_count_any_more)
+{
+  points.set_out(1, {3});
+  EXPECT_EQ(add(make_checkpoint(100), {3}).what, verdict::ignored);
+  EXPECT_TRUE(points.find(make_checkpoint(100)).signatures.empty());
+  // his signature is not even read
+  checkpoint_record record = make_record(make_checkpoint(100), {0, 1, 3});
+  record.signatures[3][0] ^= 1;
+  auto outcome = add(record);
+  EXPECT_EQ(outcome.what, verdict::kept);
+  EXPECT_EQ(outcome.relay, make_record(make_checkpoint(100), {0, 1}).to_blob());
+  outcome = add(make_checkpoint(100), {3, 4});
+  EXPECT_EQ(outcome.what, verdict::claimed);
+  EXPECT_EQ(outcome.relay, make_record(make_checkpoint(100), {0, 1, 4}).to_blob());
+  outcome = add(make_checkpoint(105), {0, 1, 2, 3});
+  EXPECT_EQ(outcome.what, verdict::complete);
+  EXPECT_EQ(outcome.relay, make_record(make_checkpoint(105), {0, 1, 2}).to_blob());
+
+  // he is out of this list only
+  points.set_out(2, {3});
+  EXPECT_EQ(add(make_checkpoint(110), {0, 1, 3}).what, verdict::claimed);
+  points.set_out(1, {});
+  EXPECT_EQ(add(make_checkpoint(115), {0, 1, 3}).what, verdict::claimed);
+}
+
+TEST_F(bonds_test, claims_that_are_over)
+{
+  const signed_checkpoint a = make_checkpoint(100), b = make_checkpoint(105), c = make_checkpoint(110);
+  EXPECT_EQ(add(a, {0, 1, 3}).what, verdict::claimed);
+  EXPECT_EQ(add(b, {0, 1, 4}).what, verdict::claimed);
+  EXPECT_EQ(add(c, {1, 3, 4}).what, verdict::claimed);
+  // what is final settles all up to its height
+  points.settle(boost::none, boost::none);
+  EXPECT_EQ(get_claims().size(), 3u);
+  points.settle(a, boost::none);
+  EXPECT_EQ(get_claims(), (claims{{110, {1, 3, 4}}, {105, {0, 1, 4}}}));
+  // one that this node does not follow is not judged again, but the next one is
+  points.refuse(c);
+  EXPECT_EQ(get_claims(), (claims{{105, {0, 1, 4}}}));
+  EXPECT_EQ(add(c, {1, 3, 4}).what, verdict::ignored);
+  EXPECT_EQ(add(make_checkpoint(115), {1, 3, 4}).what, verdict::claimed);
+  EXPECT_EQ(points.get_last(), 0u);
+}
+
+TEST_F(bonds_test, the_file_holds_no_claims)
+{
+  const std::string path = (boost::filesystem::temp_directory_path() / boost::filesystem::unique_path()).string();
+  EXPECT_TRUE(points.load(path).empty());
+  EXPECT_EQ(add(make_checkpoint(100), {0, 1, 3}).what, verdict::claimed);
+  points.settle(boost::none, boost::none);
+  signed_checkpoints next;
+  ASSERT_TRUE(next.init(TESTNET, {make_list_with_bonds()}));
+  EXPECT_TRUE(next.load(path).empty());
+
+  // once accepted, it is a complete checkpoint like any other: the next start does not judge it again
+  points.accept(points.get_claims()[0]);
+  points.settle(make_checkpoint(100), boost::none);
+  signed_checkpoints last;
+  ASSERT_TRUE(last.init(TESTNET, {make_list_with_bonds()}));
+  EXPECT_EQ(last.load(path), std::vector<signed_checkpoint>{make_checkpoint(100)});
+  EXPECT_TRUE(last.may_follow(make_checkpoint(100)));
+  EXPECT_EQ(last.get_last(), 100u);
+  boost::filesystem::remove(path);
+}
+
+TEST_F(bonds_test, a_claim_for_two_blocks_at_one_height)
+{
+  // As with complete ones, what the signers have signed before does not matter. Both claims are of the same signers, so the
+  // first one keeps the place until a higher one comes.
+  EXPECT_EQ(add(make_checkpoint(100, 2), {0}).what, verdict::kept);
+  EXPECT_EQ(add(make_checkpoint(100), {0, 3, 4}).what, verdict::claimed);
+  EXPECT_EQ(add(make_checkpoint(100, 3), {0, 3, 4}).what, verdict::ignored);
+  EXPECT_EQ(add(make_checkpoint(100, 3), {0, 1, 3}).what, verdict::claimed);
+  EXPECT_EQ(points.get_claims().size(), 2u);
 }
 
 TEST(signed_checkpoints, possible_lists)

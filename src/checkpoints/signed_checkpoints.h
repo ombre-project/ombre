@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,20 +53,38 @@ namespace cryptonote
   typedef std::array<uint8_t, 64> checkpoint_signature;
 
   /**
+   * @brief what a signer from outside holds: outputs of an address, as a reserve proof names them
+   *
+   * signer_bonds knows what the two texts mean.
+   */
+  struct signer_bond
+  {
+    std::string address;
+    std::string proof;
+  };
+
+  /**
    * @brief the signers from a height on, and the contract on Algorand that counts their votes
    *
    * A list is in force from its first height up to the first height of the next list.
    */
   struct signer_list
   {
+    static constexpr size_t MOST_WITH_BONDS = 8; //!< so that a set of signers fits into a byte
+
     uint8_t number;
     uint64_t first_height;
     uint64_t app_id;                 //!< of the contract
     uint8_t threshold;               //!< how many signatures make a checkpoint complete
     std::vector<signer_key> keys;    //!< signer 0, 1, ...
+    uint64_t bond = 0;                       //!< what each signer from outside must hold, in atomic units
+    std::map<uint8_t, signer_bond> bonds;    //!< by number of the signer; all others are exempt
 
     /**
      * @brief reads number:first_height:app_id:threshold:key,key,... with the keys in hex
+     *
+     * A list with bonds is number:first_height:app_id:threshold:bond:signer,signer,... with the bond in OMB. There, a signer
+     * is key/exempt or key/address/proof.
      *
      * @return false if the text is not such a list
      */
@@ -125,6 +144,9 @@ namespace cryptonote
    * last complete ones in a file. It knows nothing of blocks: whether a complete checkpoint is final, pending or
    * refused is up to Blockchain, which calls settle() and refuse(). Nothing in here calls Blockchain, so its mutex may
    * be taken while the blockchain is locked.
+   *
+   * With bonds, enough signatures are only a claim, unless enough of them are from exempt signers: whether the others
+   * still hold their bonds depends on the chain. Blockchain looks at the claims, and calls accept() or dismiss().
    */
   class signed_checkpoints
   {
@@ -132,10 +154,12 @@ namespace cryptonote
     typedef std::chrono::steady_clock clock;
 
     // Within any minute. An honest signer signs at most every ten seconds, when blocks come very fast. In simulations of
-    // 2,000 networks with stolen keys, no honest node sent another one more than 27 records within a minute.
+    // 2,000 networks with stolen keys, no honest node sent another one more than 27 records within a minute. With bonds it can be
+    // 15 more: four stolen keys make five sets of signers.
     static constexpr size_t MOST_PER_PEER = 60;     //!< records that one peer may send
     static constexpr size_t MOST_PER_SIGNER = 6;    //!< new checkpoints of one signer that count
     static constexpr size_t MOST_RELAYED = 6;       //!< complete checkpoints that are passed on at once
+    static constexpr size_t MOST_CLAIMS_RELAYED = 3; //!< claims of one set of signers that are
 
     enum class verdict
     {
@@ -143,6 +167,7 @@ namespace cryptonote
       wrong_format,     //!< rule 1: close the connection
       wrong_signature,  //!< rule 4: block the peer
       kept,             //!< at least one signature was new, or the node's own signer sent it again
+      claimed,          //!< there are enough signatures now, but Blockchain has to say whether they count
       complete          //!< the record made a new complete checkpoint
     };
 
@@ -151,7 +176,7 @@ namespace cryptonote
       verdict what;
       std::string reason;                          //!< for the log
       std::string relay;                           //!< the record that goes to the other peers, or nothing
-      boost::optional<signed_checkpoint> complete; //!< the new complete checkpoint
+      boost::optional<signed_checkpoint> complete; //!< the new complete checkpoint, or the new claim
     };
 
     signed_checkpoints();
@@ -199,6 +224,41 @@ namespace cryptonote
     uint64_t get_app_id(uint64_t height) const;
 
     /**
+     * @brief the list that is in force at a height, if there is one
+     */
+    boost::optional<signer_list> find_list(uint64_t height) const;
+
+    /**
+     * @brief whether a checkpoint is complete, as far as this node knows
+     *
+     * With bonds, it takes enough signatures that count. Without bonds, the word of the node's own signer is enough, so there
+     * this is always true.
+     */
+    bool may_follow(const signed_checkpoint &checkpoint) const;
+
+    /**
+     * @brief the claims that nobody has judged yet, the highest one first
+     */
+    std::vector<checkpoint_record> get_claims() const;
+
+    /**
+     * @brief makes a claim a complete checkpoint, because its block is on the main chain and enough of its signatures count
+     */
+    void accept(const checkpoint_record &claim);
+
+    /**
+     * @brief remembers that too few of its signatures count; with another one more, it is a new claim
+     */
+    void dismiss(const checkpoint_record &claim);
+
+    /**
+     * @brief sets whose signatures are ignored from now on, because they have lost their bonds below the last final checkpoint
+     *
+     * @param list the number of the signer list
+     */
+    void set_out(uint8_t list, std::set<uint8_t> signers);
+
+    /**
      * @brief the last complete checkpoint that this node has not refused
      *
      * @param record gets the record, if not NULL
@@ -208,17 +268,17 @@ namespace cryptonote
     uint64_t get_last(std::string *record = NULL) const;
 
     /**
-     * @brief a checkpoint with all signatures for it that this node knows
+     * @brief a checkpoint with all signatures for it that this node knows, whether they count or not
      */
     checkpoint_record find(const signed_checkpoint &checkpoint) const;
 
     /**
-     * @brief forgets complete checkpoints that a final one or the pending one has replaced, and writes the file
+     * @brief forgets complete checkpoints and claims that a final one or the pending one has replaced, and writes the file
      */
     void settle(const boost::optional<signed_checkpoint> &last_final, const boost::optional<signed_checkpoint> &pending);
 
     /**
-     * @brief forgets a complete checkpoint that this node does not follow
+     * @brief forgets a complete checkpoint that this node does not follow, or dismisses such a claim
      */
     void refuse(const signed_checkpoint &checkpoint);
 
@@ -243,8 +303,16 @@ namespace cryptonote
       std::vector<clock::time_point> times;     //!< when new ones came
     };
 
+    struct claim
+    {
+      checkpoint_record record;
+      bool dismissed;
+    };
+
     const signer_list *get_list(uint64_t height) const;
     const signer_list *get_list(const signed_checkpoint &checkpoint) const;
+    std::map<uint8_t, checkpoint_signature> get_known(const signed_checkpoint &checkpoint) const;
+    void complete(const checkpoint_record &record);
     void store();
 
     mutable std::mutex m_mutex;
@@ -253,7 +321,10 @@ namespace cryptonote
     std::map<std::pair<uint8_t, uint8_t>, signer_state> m_signers; //!< by number of the list and of the signer
     std::map<uint64_t, checkpoint_record> m_complete;              //!< by height; one or two of them
     uint64_t m_seen;                                               //!< height of the last complete one, refused or not
+    std::map<std::pair<uint8_t, uint8_t>, claim> m_claims;         //!< the highest one of each set of signers, by number of the list and set
+    std::set<std::pair<uint8_t, uint8_t>> m_out;                   //!< numbers of lists and signers whose signatures are ignored
     std::vector<clock::time_point> m_relayed;                      //!< when complete ones were passed on
+    std::map<std::pair<uint8_t, uint8_t>, std::vector<clock::time_point>> m_claims_relayed; //!< when claims were, by number of the list and set
     std::vector<clock::time_point> m_repeated;                     //!< when the own signer's signature was passed on again
     std::string m_path;
     std::string m_stored;                                          //!< what the file holds

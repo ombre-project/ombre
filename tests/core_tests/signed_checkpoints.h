@@ -27,6 +27,8 @@
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #pragma once
+#include <initializer_list>
+
 #include "chaingen.h"
 
 /************************************************************************/
@@ -45,6 +47,15 @@ protected:
   static bool check(cryptonote::core& c, const cryptonote::block& top, uint64_t final_height, uint64_t pending_height, size_t alternative_blocks, uint64_t refused_height = 0);
   // a block is firm once this node has had it for so many seconds with five blocks on top
   static bool set_limit(cryptonote::core& c, uint64_t seconds);
+
+  // Signers 0, 1, 2 and 4 are exempt, and signer 3 holds an output of the reward of block 1, which must be two blocks old. The
+  // event after the genesis block is his wallet.
+  static bool set_signers(cryptonote::core& c, const std::vector<test_event_entry>& events);
+  // the signatures come from another node, all at once
+  static cryptonote::signed_checkpoints::verdict sign(cryptonote::core& c, const cryptonote::signed_checkpoint& checkpoint, std::initializer_list<uint8_t> signers);
+  // signer 3 pays all that he holds to somebody
+  static cryptonote::transaction spend(const std::vector<test_event_entry>& events, const cryptonote::account_base& outsider, const cryptonote::account_base& to, const cryptonote::block& head);
+  static bool forget_transactions(cryptonote::core& c);
 };
 
 #define SIGNED_CHECKPOINT_TEST(name, ...) \
@@ -151,4 +162,49 @@ SIGNED_CHECKPOINT_TEST(reorg_limit_invalid_branch,
   SIGNED_CHECKPOINT_CALLBACK(begin);
   SIGNED_CHECKPOINT_CALLBACK(check_not_switched);
   SIGNED_CHECKPOINT_CALLBACK(check_refused);
+);
+
+// Signers with bonds. A signature counts on the chain that has not spent the bond, whichever one it is
+SIGNED_CHECKPOINT_TEST(signer_bond_spent_on_the_main_chain,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+);
+SIGNED_CHECKPOINT_TEST(signer_bond_spent_on_a_branch,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+);
+
+// the signatures are there before the blocks: the node looks at the bond when the block comes, and before it switches
+SIGNED_CHECKPOINT_TEST(signer_bond_before_the_block,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+  SIGNED_CHECKPOINT_CALLBACK(check_not_switched);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched);
+);
+
+// the height in the checkpoint is not the one of its block
+SIGNED_CHECKPOINT_TEST(signer_bond_other_height,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+  SIGNED_CHECKPOINT_CALLBACK(check_not_switched);
+);
+
+// the pool has forgotten a transaction of the branch, so nobody can say whether it spends the bond
+SIGNED_CHECKPOINT_TEST(signer_bond_lost_transaction,
+  bool check_block_verification_context(const cryptonote::block_verification_context& bvc, size_t event_idx, const cryptonote::block& blk) { return true; }
+  SIGNED_CHECKPOINT_CALLBACK(forget_and_sign);
+  SIGNED_CHECKPOINT_CALLBACK(forget);
+  SIGNED_CHECKPOINT_CALLBACK(check_gone);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched);
+);
+
+// good signatures do not make a wrong branch right, nor an invalid block valid, and neither holds up the next checkpoint
+SIGNED_CHECKPOINT_TEST(signer_bond_wrong_branch,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+);
+
+// the word of the node's own signer is not enough
+SIGNED_CHECKPOINT_TEST(signer_bond_nobody_vouches,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+);
+
+// whoever has lost his bond up to the last final checkpoint is out
+SIGNED_CHECKPOINT_TEST(signer_bond_out_for_good,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
 );

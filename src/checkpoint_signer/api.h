@@ -161,6 +161,7 @@ namespace checkpoint_signer
     bool get_info(info &result) override;
     bool get_block_hash(uint64_t height, crypto::hash &hash) override;
     bool submit(const cryptonote::checkpoint_record &record, cryptonote::checkpoint_state &state, uint64_t &signatures) override;
+    bool get_bond(uint64_t height, const cryptonote::signer_key &key, bool &counts, std::string &reason) override;
 
   private:
     template<typename T>

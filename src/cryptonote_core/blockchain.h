@@ -64,6 +64,7 @@
 #include "checkpoints/checkpoints.h"
 #include "checkpoints/signed_checkpoints.h"
 #include "chain_watch.h"
+#include "signer_bonds.h"
 #include "cryptonote_basic/hardfork.h"
 #include "blockchain_db/blockchain_db.h"
 
@@ -1171,6 +1172,15 @@ namespace cryptonote
     uint64_t get_adjusted_time(uint64_t height) const;
 
     /**
+     * @brief sets the signer lists that count, with the bonds of their signers
+     *
+     * @param error gets what is wrong with them
+     *
+     * @return false if one of them is not possible
+     */
+    bool init_signers(network_type nettype, const std::vector<signer_list>& lists, std::string& error);
+
+    /**
      * @brief get the signer lists, and the signatures that this node knows
      */
     signed_checkpoints& get_signed_checkpoints() { return m_signed_checkpoints; }
@@ -1182,6 +1192,9 @@ namespace cryptonote
      * If the main chain holds its block, the checkpoint is final: no block up to it is undone any more. If the block is
      * among the alternative ones, the main chain switches to it, even if that branch has less work. If the block is
      * unknown, the checkpoint is pending, and the main chain switches when the block comes.
+     *
+     * Under a signer list with bonds, nobody can vouch for it: it takes enough signatures that count. Until then, the
+     * checkpoint is pending, and nothing happens.
      *
      * It needs an active write transaction, as add_new_block does.
      *
@@ -1207,9 +1220,29 @@ namespace cryptonote
     uint64_t get_final_checkpoint_height() const { return m_final_checkpoint_height; }
 
     /**
+     * @brief get what a block of the main chain says about the signers' bonds
+     *
+     * @param height of the block
+     * @param list return-by-reference the signer list that is in force there, if there is one
+     *
+     * @return for each signer whether his signature counts, nothing if there is no such block or no list
+     */
+    std::vector<signer_bonds::state> get_signer_states(uint64_t height, boost::optional<signer_list>& list);
+
+    /**
      * @brief get the count of how long this node has had its main chain
      */
     chain_watch& get_watch() { return m_watch; }
+
+    /**
+     * @brief get the signers' bonds
+     */
+    signer_bonds& get_bonds() { return m_bonds; }
+
+    /**
+     * @copydoc chain_watch::load
+     */
+    void load_watch(const std::string& path);
 
     /**
      * @brief go on with this count; to be called about once a second
@@ -1303,6 +1336,7 @@ namespace cryptonote
     boost::optional<signed_checkpoint> m_final_checkpoint;
     boost::optional<signed_checkpoint> m_pending_checkpoint;
     std::atomic<uint64_t> m_final_checkpoint_height{0};
+    signer_bonds m_bonds;
 
     // Ombre: how long this node has had its main chain, and the last chain that it has refused for this reason
     struct refused_chain
@@ -1573,14 +1607,15 @@ namespace cryptonote
     bool leads_to_checkpoint(const signed_checkpoint& checkpoint, const std::list<block_extended_info>& branch = {}) const;
 
     /**
-     * @brief switches to the pending checkpoint, whose block is an alternative one, and to the best chain on top of it
+     * @brief switches to a signed checkpoint, whose block is an alternative one, and to the best chain on top of it
      *
      * @return final if the main chain holds the block now, refused if its branch is a wrong one, pending if it is not valid
      */
-    checkpoint_state switch_to_pending_checkpoint();
+    checkpoint_state switch_to_signed_checkpoint(const signed_checkpoint& checkpoint);
 
     /**
-     * @brief after a change of the main chain: is the pending checkpoint final now, and does the final one still stand?
+     * @brief after a change of the main chain: is the pending checkpoint final now, or one that was only a claim, and does the
+     * final one still stand?
      */
     void settle_signed_checkpoints();
 
@@ -1588,6 +1623,30 @@ namespace cryptonote
      * @brief forgets a signed checkpoint and raises the alarm
      */
     void refuse_signed_checkpoint(const signed_checkpoint& checkpoint);
+
+    //! what the signatures of a claim are worth, on the chain that ends with its block
+    enum class claim_state
+    {
+      good,        //!< enough of them count
+      bad,         //!< too few do, so the claim is dismissed
+      incomplete   //!< this node does not have all transactions of the branch any more. The blocks from there on are gone, so they come again.
+    };
+
+    /**
+     * @brief looks how many signatures of a claim count
+     *
+     * This does not make it a complete checkpoint. That takes its block on the main chain: only a switch checks the whole branch.
+     *
+     * @param branch the alternative chain that ends with its block; empty if the block is on the main chain
+     */
+    claim_state judge_claim(const checkpoint_record& claim, const std::list<block_extended_info>& branch = {});
+
+    /**
+     * @brief removes an alternative block and all blocks on top of it
+     *
+     * Without it, this node would believe that it has a peer's chain, and would never ask for the missing part.
+     */
+    void remove_alternative_blocks(const crypto::hash& id);
 
     /**
      * @brief get what the count needs to know; for the time in which the caller holds m_blockchain_lock

@@ -475,4 +475,26 @@ namespace checkpoint_signer
       m_troubles.set("submit", error, clock::now());
     return good;
   }
+  //---------------------------------------------------------------------------
+  bool ombred::get_bond(uint64_t height, const cryptonote::signer_key &key, bool &counts, std::string &reason)
+  {
+    cryptonote::COMMAND_RPC_GET_CHECKPOINT::request request = AUTO_VAL_INIT(request);
+    cryptonote::COMMAND_RPC_GET_CHECKPOINT::response response = AUTO_VAL_INIT(response);
+    request.height = height;
+    std::string error;
+    if (!ask<cryptonote::COMMAND_RPC_GET_CHECKPOINT>("get_checkpoint", request, response, std::chrono::seconds(20), error))
+    {
+      MDEBUG(error);
+      return false;
+    }
+    for (const auto &signer : response.signers)
+    {
+      if (signer.key != epee::string_tools::pod_to_hex(key))
+        continue;
+      counts = signer.counts;
+      reason = signer.bond;
+      return true;
+    }
+    return false;
+  }
 }

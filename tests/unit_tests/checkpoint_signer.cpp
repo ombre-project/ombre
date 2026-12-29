@@ -73,6 +73,15 @@ namespace
     return list;
   }
 
+  //! signers 3 and 4 are from outside
+  signer_list make_list_with_bonds()
+  {
+    signer_list list = make_list();
+    list.bond = COIN;
+    list.bonds[3] = list.bonds[4] = {"address", "proof"};
+    return list;
+  }
+
   //! what the tests with Algorand's SDK for Python have used, too: the hash is 00 01 02 ... 1f
   transaction_params make_params(uint64_t last_round = 45000000, uint64_t min_fee = 1000, const std::string &genesis_id = "mainnet-v1.0")
   {
@@ -517,11 +526,18 @@ namespace
     }
   };
 
+  // Ombre's network under a list with bonds: who has signed what, and whose bonds are spent
+  struct signatures
+  {
+    std::map<std::string, std::set<size_t>> signers; // by body
+    std::set<size_t> spent;
+  };
+
   // One signer with his ombred and his view of Algorand
   struct member: public node, public contract
   {
-    member(ledger &algorand, size_t number, std::vector<signer_list> lists = {make_list()}):
-      m_ledger(algorand), m_number(number), m_key(make_key(number)), m_file(m_path.path),
+    member(ledger &algorand, size_t number, std::vector<signer_list> lists = {make_list()}, signatures *shared = NULL):
+      m_ledger(algorand), m_shared(shared), m_number(number), m_key(make_key(number)), m_file(m_path.path),
       m_signer(*this, *this, m_troubles, m_file, m_key, cryptonote::TESTNET, std::move(lists))
     {
     }
@@ -550,6 +566,25 @@ namespace
       ++m_submitted;
       EXPECT_LE(record.signatures.size(), 1u);
       const bool there = holds(record.body.height, record.body.hash);
+      if (m_shared)
+      {
+        // it goes by the signatures that count, and by nothing else
+        std::set<size_t> &signers = m_shared->signers[record.body.to_blob()];
+        if (!record.signatures.empty())
+        {
+          signers.insert(m_number);
+          m_signed.push_back(record.body);
+        }
+        signatures = signers.size();
+        const bool complete = std::count_if(signers.begin(), signers.end(), [this](size_t signer) { return m_shared->spent.count(signer) == 0; }) >= 3;
+        state = complete ? checkpoint_state::final : there && !holds(record.body.prev_height, record.body.prev_hash) ? checkpoint_state::refused : checkpoint_state::pending;
+        if (complete)
+        {
+          m_final = std::max(m_final, record.body.height);
+          m_chain[record.body.height] = record.body.hash; // it has switched to this block
+        }
+        return true;
+      }
       state = m_says_final ? checkpoint_state::final : !there ? checkpoint_state::pending :
           holds(record.body.prev_height, record.body.prev_hash) ? checkpoint_state::final : checkpoint_state::refused;
       if (state == checkpoint_state::pending)
@@ -566,6 +601,16 @@ namespace
       }
       signatures = m_heights.count(record.body.height) + m_from_others;
       return true;
+    }
+
+    bool get_bond(uint64_t height, const cryptonote::signer_key &key, bool &counts, std::string &reason) override
+    {
+      ++m_asked_for_bond;
+      EXPECT_EQ(height, signer::get_round(m_chain.size() - 1));
+      EXPECT_EQ(key, m_key.get_public());
+      counts = m_bond.empty();
+      reason = m_bond;
+      return m_knows_bond;
     }
 
     bool read(const signer_list &list, contract_state &state) override
@@ -596,6 +641,7 @@ namespace
     }
 
     ledger &m_ledger;
+    signatures *const m_shared;
     const size_t m_number;
     const signer_key_pair m_key;
     temporary_file m_path;
@@ -607,7 +653,9 @@ namespace
     std::vector<crypto::hash> m_chain{make_hash(0x33)};
     bool m_runs = true, m_synchronized = true, m_offline = false, m_takes_no_vote = false, m_says_final = false;
     uint64_t m_final = 0, m_pending = 0, m_refused = 0, m_followed = 0, m_from_others = 2;
-    int m_submitted = 0, m_reads = 0, m_votes = 0;
+    int m_submitted = 0, m_reads = 0, m_votes = 0, m_asked_for_bond = 0;
+    std::string m_bond;                         // what is wrong with it
+    bool m_knows_bond = true;
     block_ref m_last_vote;
     std::set<uint64_t> m_heights;               // with this signer's signature
     std::vector<signed_checkpoint> m_signed;    // every time that he has handed it over
@@ -625,6 +673,7 @@ namespace
   struct network
   {
     ledger algorand;
+    signatures shared;
     std::vector<std::unique_ptr<member>> members;
     clock::time_point now = clock::time_point(std::chrono::hours(1));
 
@@ -633,7 +682,7 @@ namespace
       for (const signer_list &list : lists)
         algorand.create(list.app_id, {0, make_hash(0x33)});
       for (size_t i = 0; i < signers; ++i)
-        members.emplace_back(new member(algorand, i, lists));
+        members.emplace_back(new member(algorand, i, lists, lists.back().bonds.empty() ? NULL : &shared));
     }
 
     void mine(uint64_t blocks, uint8_t branch = 0)
@@ -786,8 +835,8 @@ TEST(checkpoint_signer, votes_only_when_it_makes_sense)
 
 TEST(checkpoint_signer, goes_on_after_a_long_pause)
 {
-  // Algorand is away for 600 blocks, and for one height more
-  for (const uint64_t blocks : {600, 605})
+  // Algorand is away until the block after the last decision has 599 blocks on top, and until it has 600
+  for (const uint64_t blocks : {595, 596})
   {
     network net;
     net.mine(10);
@@ -800,9 +849,9 @@ TEST(checkpoint_signer, goes_on_after_a_long_pause)
     for (const auto &one : net.members)
       one->m_offline = false;
     net.wait(300);
-    if (blocks == 600)
+    if (blocks == 595)
     {
-      EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 605}));
+      EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 600}));
       continue;
     }
     EXPECT_EQ(net.algorand.decisions.size(), 1u);
@@ -817,12 +866,12 @@ TEST(checkpoint_signer, goes_on_after_a_long_pause)
     EXPECT_EQ(net.members[4]->m_votes, 1); // the one for height 5
     net.members[4]->m_followed = 36000;
     net.wait(600);
-    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 610}));
+    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 600}));
 
     // then it is over for the others, too
     net.mine(5);
     net.wait(100);
-    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 610, 615}));
+    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5, 600, 605}));
     for (const auto &one : net.members)
     {
       EXPECT_TRUE(one->m_troubles.empty());
@@ -849,10 +898,10 @@ TEST(checkpoint_signer, the_operator_names_a_block)
   EXPECT_EQ(votes(boost::none, 36000), 1);
   EXPECT_EQ(votes(block_ref{2005, make_block(2005)}, 0), 1);
   EXPECT_EQ(votes(block_ref{2010, make_block(2010)}, 0), 1);
-  EXPECT_EQ(votes(block_ref{1405, make_block(1405)}, 0), 1);
-  // more than 600 blocks back, it says nothing
-  EXPECT_EQ(votes(block_ref{1404, make_block(1404)}, 0), 0);
-  EXPECT_EQ(votes(block_ref{1404, make_block(1404)}, 36000), 1);
+  EXPECT_EQ(votes(block_ref{1410, make_block(1410)}, 0), 1);
+  // with more than 600 blocks on top, it says nothing: there may be firm ones above it
+  EXPECT_EQ(votes(block_ref{1409, make_block(1409)}, 0), 0);
+  EXPECT_EQ(votes(block_ref{1409, make_block(1409)}, 36000), 1);
   EXPECT_EQ(votes(block_ref{100, make_block(100)}, 0), 0);
   // the signers are to go on with another chain, or with a block that this ombred does not have yet
   EXPECT_EQ(votes(block_ref{2005, make_block(2005, 1)}, 0), 0);
@@ -1014,6 +1063,168 @@ TEST(checkpoint_signer, does_not_sign_what_ombred_refuses)
   one.m_says_final = true;
   net.wait(100);
   EXPECT_TRUE(one.m_signed.empty());
+}
+
+TEST(checkpoint_signer, with_bonds_the_signatures_come_first)
+{
+  network net(5, {make_list_with_bonds()});
+  for (int block = 1; block <= 60; ++block)
+  {
+    net.mine(1);
+    net.wait(60);
+  }
+  ASSERT_EQ(net.algorand.decisions.size(), 11u);
+  EXPECT_EQ(net.algorand.decisions.back(), 55u);
+  EXPECT_EQ(net.algorand.count_votes(), 33);
+  for (const auto &one : net.members)
+  {
+    EXPECT_TRUE(one->m_troubles.empty());
+    EXPECT_EQ(one->m_final, 55u);
+    std::set<uint64_t> heights;
+    for (const signed_checkpoint &body : one->m_signed)
+      heights.insert(body.height);
+    EXPECT_EQ(heights.size(), 11u);
+    EXPECT_LE(one->m_submitted, 3 * 11);
+    // who is from outside looks after his bond before he votes, and nobody else does
+    EXPECT_EQ(one->m_asked_for_bond, one->m_number < 3 ? 0 : one->m_votes);
+  }
+}
+
+TEST(checkpoint_signer, does_not_vote_while_his_bond_does_not_count)
+{
+  network net(4, {make_list_with_bonds()});
+  net.members[2]->m_runs = false; // so it takes signer 3
+  member &outsider = *net.members[3];
+  outsider.m_bond = "an output is not there, or less than 600 blocks old";
+  net.mine(10);
+  net.wait(300);
+  EXPECT_EQ(outsider.m_votes, 0);
+  EXPECT_FALSE(outsider.m_troubles.empty());
+  EXPECT_TRUE(net.algorand.decisions.empty());
+
+  // ombred does not answer
+  outsider.m_bond.clear();
+  outsider.m_knows_bond = false;
+  net.mine(5);
+  net.wait(300);
+  EXPECT_EQ(outsider.m_votes, 0);
+
+  outsider.m_knows_bond = true;
+  net.mine(5);
+  net.wait(300);
+  EXPECT_EQ(outsider.m_votes, 1);
+  EXPECT_TRUE(outsider.m_troubles.empty());
+  EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{15}));
+
+  // his bond is spent
+  outsider.m_bond = "an output is spent";
+  net.mine(5);
+  net.wait(300);
+  EXPECT_EQ(outsider.m_votes, 1);
+  EXPECT_FALSE(outsider.m_troubles.empty());
+  EXPECT_EQ(net.algorand.decisions.size(), 1u);
+}
+
+TEST(checkpoint_signer, with_bonds_the_contract_alone_moves_nobody)
+{
+  // The bonds of signers 3 and 4 are spent, and somebody has the key of signer 0, too. Together they decide on a block of their
+  // own chain. The contract cannot know that two of these votes do not count.
+  network net(5, {make_list_with_bonds()});
+  net.shared.spent = {3, 4};
+  for (const size_t thief : {0, 3, 4})
+    net.members[thief]->m_runs = false;
+  net.mine(9);
+  const signed_checkpoint theirs{1, cryptonote::TESTNET, 5, make_block(5, 1), 0, make_hash(0x33)};
+  contract_state &state = net.algorand.contracts.at(5966);
+  state.before = state.latest;
+  state.latest = {5, theirs.hash};
+  net.shared.signers[theirs.to_blob()] = {0, 3, 4};
+  for (int block = 0; block < 20; ++block)
+  {
+    net.mine(1);
+    net.wait(60);
+  }
+  for (const size_t honest : {1, 2})
+  {
+    const member &one = *net.members[honest];
+    EXPECT_GT(one.m_submitted, 0);
+    EXPECT_TRUE(one.m_signed.empty());
+    EXPECT_EQ(one.m_final, 0u);
+    EXPECT_EQ(one.m_votes, 0);
+    EXPECT_FALSE(one.m_troubles.empty());
+  }
+  // a block of the honest chain is another matter: whoever decides on it does no harm
+  net.members[1]->m_chain[5] = net.members[2]->m_chain[5] = theirs.hash;
+  net.wait(60);
+  EXPECT_EQ(net.members[1]->m_final, 5u);
+  EXPECT_EQ(net.members[2]->m_final, 5u);
+}
+
+TEST(checkpoint_signer, with_bonds_he_signs_what_he_has_voted_for)
+{
+  // ombred has left the block between the vote and the decision, and it takes this signature
+  for (const bool restarted : {false, true})
+  {
+    network net(3, {make_list_with_bonds()});
+    net.mine(10);
+    net.wait(32); // the votes of signers 0 and 1 are in, and the one of signer 2 is on its way
+    EXPECT_EQ(net.algorand.count_votes(), 2);
+    EXPECT_EQ(net.members[2]->m_votes, 1);
+    if (restarted)
+    {
+      const std::vector<crypto::hash> chain = net.members[0]->m_chain;
+      net.members[0].reset(new member(net.algorand, 0, {make_list_with_bonds()}, &net.shared));
+      net.members[0]->m_chain = chain;
+    }
+    member &one = *net.members[0];
+    one.m_chain.resize(5);
+    while (one.m_chain.size() < 11)
+      one.m_chain.push_back(make_block(one.m_chain.size(), 1));
+    net.wait(60);
+    EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5}));
+    EXPECT_EQ(one.m_signed.empty(), restarted);
+    EXPECT_EQ(one.m_troubles.empty(), !restarted);
+    EXPECT_EQ(one.m_final, restarted ? 0u : 5u);
+    if (!restarted)
+      continue;
+
+    // he does not know any more that he has voted. His operator can bring ombred back to the block.
+    one.m_chain[5] = make_block(5);
+    net.wait(20);
+    ASSERT_FALSE(one.m_signed.empty());
+    EXPECT_TRUE(one.m_signed[0] == (signed_checkpoint{1, cryptonote::TESTNET, 5, make_block(5), 0, make_hash(0x33)}));
+    for (const auto &each : net.members)
+      EXPECT_EQ(each->m_final, 5u);
+    EXPECT_TRUE(one.m_troubles.empty());
+  }
+}
+
+TEST(checkpoint_signer, says_that_too_few_signatures_count)
+{
+  // signer 3 votes although his bond is spent, and two others are away
+  network net(4, {make_list_with_bonds()});
+  net.shared.spent = {3};
+  net.members[2]->m_runs = false;
+  net.mine(10);
+  net.wait(120);
+  EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{5}));
+  for (const size_t number : {0, 1, 3})
+  {
+    EXPECT_FALSE(net.members[number]->m_signed.empty());
+    EXPECT_EQ(net.members[number]->m_final, 0u);
+    EXPECT_TRUE(net.members[number]->m_troubles.empty()); // it may take a while
+  }
+  net.wait(60);
+  for (const size_t number : {0, 1, 3})
+    EXPECT_FALSE(net.members[number]->m_troubles.empty());
+
+  net.members[2]->m_runs = true;
+  net.wait(60);
+  for (const auto &one : net.members)
+  {
+    EXPECT_EQ(one->m_final, 5u);
+    EXPECT_TRUE(one->m_troubles.empty());
+  }
 }
 
 TEST(checkpoint_signer, signer_lists)

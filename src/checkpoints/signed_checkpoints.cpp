@@ -104,31 +104,54 @@ namespace
   {
     return epee::string_tools::buff_to_hex_nodelimer(blob);
   }
+
+  //! the signers of a claim, one bit for each; signer_list::MOST_WITH_BONDS keeps this in a byte
+  uint8_t get_set(const cryptonote::checkpoint_record &claim)
+  {
+    uint8_t set = 0;
+    for (const auto &signature : claim.signatures)
+      set |= 1 << signature.first;
+    return set;
+  }
 }
 
 namespace cryptonote
 {
   //---------------------------------------------------------------------------
+  constexpr size_t signer_list::MOST_WITH_BONDS;
+  //---------------------------------------------------------------------------
   bool signer_list::from_string(const std::string &text, signer_list &list)
   {
-    std::vector<std::string> fields, keys;
+    std::vector<std::string> fields, signers;
     boost::split(fields, text, boost::is_any_of(":"));
-    uint64_t number = 0, threshold = 0;
-    if (fields.size() != 5 ||
+    const bool with_bonds = fields.size() == 6;
+    uint64_t number = 0, threshold = 0, bond = 0;
+    if ((fields.size() != 5 && !with_bonds) ||
         !epee::string_tools::get_xtype_from_string(number, fields[0]) || number > std::numeric_limits<uint8_t>::max() ||
         !epee::string_tools::get_xtype_from_string(list.first_height, fields[1]) ||
         !epee::string_tools::get_xtype_from_string(list.app_id, fields[2]) ||
         !epee::string_tools::get_xtype_from_string(threshold, fields[3]) || threshold > std::numeric_limits<uint8_t>::max())
       return false;
+    if (with_bonds && (!epee::string_tools::get_xtype_from_string(bond, fields[4]) || bond == 0 || bond > MONEY_SUPPLY / COIN))
+      return false;
     list.number = number;
     list.threshold = threshold;
+    list.bond = bond * COIN;
 
-    boost::split(keys, fields[4], boost::is_any_of(","));
+    boost::split(signers, fields.back(), boost::is_any_of(","));
     list.keys.clear();
-    for (const std::string &key : keys)
+    list.bonds.clear();
+    for (const std::string &signer : signers)
     {
+      std::vector<std::string> parts;
+      boost::split(parts, signer, boost::is_any_of("/"));
+      const bool exempt = with_bonds ? parts.size() == 2 && parts[1] == "exempt" : parts.size() == 1;
+      if (!exempt && !(with_bonds && parts.size() == 3))
+        return false;
+      if (!exempt)
+        list.bonds[static_cast<uint8_t>(list.keys.size())] = {parts[1], parts[2]};
       list.keys.emplace_back();
-      if (!epee::string_tools::hex_to_pod(key, list.keys.back()))
+      if (!epee::string_tools::hex_to_pod(parts[0], list.keys.back()) || list.keys.size() > std::numeric_limits<uint8_t>::max())
         return false;
     }
     return true;
@@ -206,6 +229,7 @@ namespace cryptonote
   constexpr size_t signed_checkpoints::MOST_PER_PEER;
   constexpr size_t signed_checkpoints::MOST_PER_SIGNER;
   constexpr size_t signed_checkpoints::MOST_RELAYED;
+  constexpr size_t signed_checkpoints::MOST_CLAIMS_RELAYED;
   //---------------------------------------------------------------------------
   signed_checkpoints::signed_checkpoints(): m_network(UNDEFINED), m_seen(0)
   {
@@ -244,6 +268,10 @@ namespace cryptonote
         if (crypto_core_ed25519_is_valid_point(list.keys[j].data()) != 1 || // no key at all, for example because of a typo
             std::find(list.keys.begin(), list.keys.begin() + j, list.keys[j]) != list.keys.begin() + j) // it would count twice
           return false;
+      // The exempt signers alone must be enough. Otherwise spent bonds could stop the checkpoints.
+      if (!list.bonds.empty() && (list.bond == 0 || list.keys.size() > signer_list::MOST_WITH_BONDS ||
+          list.bonds.rbegin()->first >= list.keys.size() || list.keys.size() < list.bonds.size() + list.threshold))
+        return false;
       if (i > 0 && (list.number <= lists[i - 1].number || list.first_height <= lists[i - 1].first_height))
         return false;
     }
@@ -290,6 +318,23 @@ namespace cryptonote
     return list ? list->app_id : 0;
   }
   //---------------------------------------------------------------------------
+  boost::optional<signer_list> signed_checkpoints::find_list(uint64_t height) const
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    const signer_list *list = get_list(height);
+    return list ? *list : boost::optional<signer_list>();
+  }
+  //---------------------------------------------------------------------------
+  bool signed_checkpoints::may_follow(const signed_checkpoint &checkpoint) const
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    const signer_list *list = get_list(checkpoint);
+    if (!list || list->bonds.empty())
+      return true;
+    const auto complete = m_complete.find(checkpoint.height);
+    return complete != m_complete.end() && complete->second.body == checkpoint;
+  }
+  //---------------------------------------------------------------------------
   bool signed_checkpoints::allow(std::vector<clock::time_point> &events, clock::time_point now, size_t most)
   {
     events.erase(events.begin(), std::find_if(events.begin(), events.end(), [now](clock::time_point event) {
@@ -315,9 +360,16 @@ namespace cryptonote
     if (body.height <= m_seen)
       return {verdict::ignored, "it is not above the last complete checkpoint", {}, {}};
 
+    for (const auto &out : m_out)
+      if (out.first == list->number)
+        record.signatures.erase(out.second);
+    if (record.signatures.empty())
+      return {verdict::ignored, "its signers have lost their bonds", {}, {}};
+
     // A complete checkpoint counts, whatever its signers have signed before: only its signatures must be valid.
-    const bool complete = record.signatures.size() >= list->threshold;
+    const bool enough = record.signatures.size() >= list->threshold;
     const std::string message = body.to_blob();
+    checkpoint_record known{body, get_known(body)};
     std::map<uint8_t, checkpoint_signature> fresh;
     bool again = false;
     std::string reason = "it brings nothing new";
@@ -327,15 +379,16 @@ namespace cryptonote
         return {verdict::wrong_signature, "there is no signer " + std::to_string(signature.first), {}, {}};
       signer_state &signer = m_signers[{list->number, signature.first}];
       const uint64_t last_height = signer.last ? signer.last->height : 0;
-      const bool stored = signer.last && *signer.last == body;
-      if (stored && signer.signature == signature.second)
+      const auto before = known.signatures.find(signature.first);
+      const bool stored = before != known.signatures.end();
+      if (stored && before->second == signature.second)
       {
         again = true;
         continue;
       }
 
       // rule 3
-      if (!complete && !stored)
+      if (!enough && !stored)
       {
         const char *why =
           body.height > tip ? "it is above this node's top block" :
@@ -368,14 +421,22 @@ namespace cryptonote
           MWARNING("The two signatures are " << to_hex(first.to_blob()) << " and " << to_hex(second.to_blob()));
         }
         reason = "its signer has signed two blocks for this height";
-        if (!complete)
+        if (!enough)
           continue;
       }
       fresh.insert(signature);
     }
 
+    if (fresh.empty())
+    {
+      if (!own || !again || !allow(m_repeated, now, 1))
+        return {verdict::ignored, reason, {}, {}};
+      m_repeated.push_back(now);
+      return {verdict::kept, {}, known.to_blob(), {}};
+    }
+
     // rule 5: only what this node has verified itself goes on, but all of it
-    if (!complete)
+    if (!enough)
     {
       for (const auto &signature : fresh)
       {
@@ -385,32 +446,87 @@ namespace cryptonote
         signer.times.push_back(now);
       }
     }
-    checkpoint_record known{body, fresh};
-    for (size_t i = 0; i < list->keys.size(); ++i)
+    known.signatures.insert(fresh.begin(), fresh.end());
+    if (known.signatures.size() < list->threshold)
+      return {verdict::kept, {}, known.to_blob(), {}};
+
+    const size_t exempt = std::count_if(known.signatures.begin(), known.signatures.end(),
+      [list](const std::pair<const uint8_t, checkpoint_signature> &signature) { return list->bonds.count(signature.first) == 0; });
+    const bool certain = exempt >= list->threshold;
+    if (certain)
+      complete(known);
+    else
     {
-      const auto signer = m_signers.find({list->number, static_cast<uint8_t>(i)});
-      if (signer != m_signers.end() && signer->second.last && *signer->second.last == body)
-        known.signatures[i] = signer->second.signature;
+      // Nobody can judge a claim before its block is there. So each set of signers has a place of its own: one that has lost
+      // its bonds cannot take the place of another one.
+      claim &last = m_claims[{list->number, get_set(known)}];
+      if (last.record.body.height >= body.height)
+        return {verdict::ignored, "the same signers have signed a higher one", {}, {}};
+      last = {known, false};
     }
 
-    if (known.signatures.size() >= list->threshold)
-    {
-      m_seen = body.height;
-      m_complete[body.height] = known;
-      // Three stolen keys could make any number of complete checkpoints. All nodes that pass them on would cut each other
-      // off (rule 1), so the rest waits for the 60-second sync, which sends the last one only.
-      const bool relay = allow(m_relayed, now, MOST_RELAYED);
-      if (relay)
-        m_relayed.push_back(now);
-      return {verdict::complete, {}, relay ? known.to_blob() : std::string(), body};
-    }
-    if (fresh.empty())
-    {
-      if (!own || !again || !allow(m_repeated, now, 1))
-        return {verdict::ignored, reason, {}, {}};
-      m_repeated.push_back(now);
-    }
-    return {verdict::kept, {}, known.to_blob(), {}};
+    // Three stolen keys could make any number of complete checkpoints. All nodes that pass them on would cut each other
+    // off (rule 1), so the rest waits for the 60-second sync, which sends the last one only. The claims of one set of signers
+    // must not hold up those of another one, so each set has its own limit.
+    std::vector<clock::time_point> &relayed = certain ? m_relayed : m_claims_relayed[{list->number, get_set(known)}];
+    const bool relay = allow(relayed, now, certain ? MOST_RELAYED : MOST_CLAIMS_RELAYED);
+    if (relay)
+      relayed.push_back(now);
+    return {certain ? verdict::complete : verdict::claimed, {}, relay ? known.to_blob() : std::string(), body};
+  }
+  //---------------------------------------------------------------------------
+  std::map<uint8_t, checkpoint_signature> signed_checkpoints::get_known(const signed_checkpoint &checkpoint) const
+  {
+    std::map<uint8_t, checkpoint_signature> known;
+    for (const auto &signer : m_signers)
+      if (signer.first.first == checkpoint.list && signer.second.last && *signer.second.last == checkpoint)
+        known[signer.first.second] = signer.second.signature;
+    for (const auto &one : m_claims)
+      if (one.second.record.body == checkpoint)
+        known.insert(one.second.record.signatures.begin(), one.second.record.signatures.end());
+    return known;
+  }
+  //---------------------------------------------------------------------------
+  void signed_checkpoints::complete(const checkpoint_record &record)
+  {
+    m_seen = record.body.height;
+    m_complete[m_seen] = record;
+    for (auto it = m_claims.begin(); it != m_claims.end(); )
+      it = it->second.record.body.height <= m_seen ? m_claims.erase(it) : std::next(it);
+  }
+  //---------------------------------------------------------------------------
+  std::vector<checkpoint_record> signed_checkpoints::get_claims() const
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<checkpoint_record> claims;
+    for (const auto &one : m_claims)
+      if (!one.second.dismissed)
+        claims.push_back(one.second.record);
+    std::sort(claims.begin(), claims.end(), [](const checkpoint_record &a, const checkpoint_record &b) { return a.body.height > b.body.height; });
+    return claims;
+  }
+  //---------------------------------------------------------------------------
+  void signed_checkpoints::accept(const checkpoint_record &claim)
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    if (claim.body.height > m_seen) // otherwise another one has been faster
+      complete({claim.body, get_known(claim.body)});
+  }
+  //---------------------------------------------------------------------------
+  void signed_checkpoints::dismiss(const checkpoint_record &claim)
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_claims.find({claim.body.list, get_set(claim)});
+    if (it != m_claims.end() && it->second.record.body == claim.body)
+      it->second.dismissed = true;
+  }
+  //---------------------------------------------------------------------------
+  void signed_checkpoints::set_out(uint8_t list, std::set<uint8_t> signers)
+  {
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    m_out.clear();
+    for (const uint8_t signer : signers)
+      m_out.insert({list, signer});
   }
   //---------------------------------------------------------------------------
   uint64_t signed_checkpoints::get_last(std::string *record) const
@@ -429,11 +545,7 @@ namespace cryptonote
     const auto complete = m_complete.find(checkpoint.height);
     if (complete != m_complete.end() && complete->second.body == checkpoint)
       return complete->second;
-    checkpoint_record record{checkpoint, {}};
-    for (const auto &signer : m_signers)
-      if (signer.first.first == checkpoint.list && signer.second.last && *signer.second.last == checkpoint)
-        record.signatures[signer.first.second] = signer.second.signature;
-    return record;
+    return {checkpoint, get_known(checkpoint)};
   }
   //---------------------------------------------------------------------------
   void signed_checkpoints::settle(const boost::optional<signed_checkpoint> &last_final, const boost::optional<signed_checkpoint> &pending)
@@ -450,6 +562,8 @@ namespace cryptonote
       const bool replaced = it->first < keep || (it->first > keep && pending && it->first < pending->height);
       it = replaced ? m_complete.erase(it) : std::next(it);
     }
+    for (auto it = m_claims.begin(); it != m_claims.end(); )
+      it = last_final && it->second.record.body.height <= last_final->height ? m_claims.erase(it) : std::next(it);
     store();
   }
   //---------------------------------------------------------------------------
@@ -459,6 +573,9 @@ namespace cryptonote
     const auto it = m_complete.find(checkpoint.height);
     if (it != m_complete.end() && it->second.body == checkpoint)
       m_complete.erase(it);
+    for (auto &one : m_claims)
+      if (one.second.record.body == checkpoint)
+        one.second.dismissed = true;
     store();
   }
   //---------------------------------------------------------------------------

@@ -3028,6 +3028,22 @@ namespace cryptonote
     res.checkpoint_pending = pending ? pending->height : 0;
     res.record = last_final ? string_tools::buff_to_hex_nodelimer(checkpoints.find(*last_final).to_blob()) : "";
     res.app_id = checkpoints.get_app_id(last_final ? last_final->height : m_core.get_current_blockchain_height());
+
+    const uint64_t height = m_core.get_current_blockchain_height();
+    if (req.height >= height)
+    {
+      error_resp.code = CORE_RPC_ERROR_CODE_TOO_BIG_HEIGHT;
+      error_resp.message = "Requested block height: " + std::to_string(req.height) + " greater than current top block height: " + std::to_string(height - 1);
+      return false;
+    }
+    res.height = req.height ? req.height : last_final ? last_final->height : height - 1;
+    boost::optional<signer_list> list;
+    const std::vector<signer_bonds::state> states = m_core.get_blockchain_storage().get_signer_states(res.height, list);
+    for (size_t i = 0; i < states.size(); ++i)
+    {
+      const bool good = states[i] == signer_bonds::state::good;
+      res.signers.push_back({string_tools::pod_to_hex(list->keys[i]), list->bonds.count(i) == 0, good, good ? "" : to_string(states[i])});
+    }
     res.status = CORE_RPC_STATUS_OK;
     return true;
   }
@@ -3064,10 +3080,18 @@ namespace cryptonote
       return false;
     }
 
-    // A signer signs what its own node holds as final, and nothing else
-    const checkpoint_state state = m_core.follow_signed_checkpoint(record.body);
-    if (state == checkpoint_state::final && !record.signatures.empty())
+    // A signer signs what its own node holds as final. With bonds, this takes the signatures first.
+    checkpoint_state state = m_core.follow_signed_checkpoint(record.body);
+    const bool open = !checkpoints.may_follow(record.body);
+    if ((state == checkpoint_state::final || (state == checkpoint_state::pending && open)) && !record.signatures.empty())
+    {
       m_core.handle_checkpoint(blob, boost::uuids::nil_uuid(), reason);
+      if (open)
+        state = m_core.follow_signed_checkpoint(record.body);
+    }
+    if (state == checkpoint_state::refused && open)
+      MWARNING("The signers have decided on block " << record.body.hash << " at height " << record.body.height << ", whose chain lacks the last final checkpoint, or block "
+          << record.body.prev_hash << " at height " << record.body.prev_height << ", which it names as the one before");
     res.state = to_string(state);
     res.signatures = checkpoints.find(record.body).signatures.size();
     res.status = CORE_RPC_STATUS_OK;

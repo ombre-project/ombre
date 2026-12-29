@@ -129,6 +129,47 @@ holds the same program as Algorand runs it. The signers compare it with the
 contract on Algorand every time they read it. Anybody else can compare it with
 `approval-program` in the answer of any API to `/v2/applications/APP_ID`.
 
+## A signer from outside
+
+A later list may hold signers who do not belong to the project. Such a signer
+shows that he holds a sum in OMB, and his signature counts as long as he does:
+[Bonds](SIGNED_CHECKPOINTS.md#bonds). The list names the sum. The coins stay in
+his own wallet, and nobody can lock them or take them away. **Everybody can see**
+the address of this wallet, the outputs and what they hold, because the proof
+stands in the programs.
+
+1. Make a new wallet, and use it for nothing else. Send the sum to its primary
+   address in **at most five payments**, better in one. After 600 blocks, about
+   ten hours, the outputs are old enough.
+2. Make your key with `new-key`, as above. Whoever makes the release needs the
+   public key, and tells you the number of the list and the sum.
+3. Make the proof in this wallet, here for 5,000,000 OMB and list 2, with your
+   public key in place of `KEY`:
+
+   ```text
+   get_reserve_proof 5000000 ombre-signer-bond:1:mainnet:2:KEY
+   ```
+
+   The message is always `ombre-signer-bond:1:NETWORK:LIST:KEY`, and the network
+   is `mainnet`, `stagenet` or `testnet`. The wallet writes the proof into the
+   file `ombre_reserve_proof`. Give this file and the address of the wallet to
+   whoever makes the release.
+4. Then freeze the outputs, so that no payment takes them by mistake.
+   `incoming_transfers available verbose` shows their key images:
+
+   ```text
+   freeze KEY_IMAGE
+   ```
+
+   It has to be in this order, because a proof leaves frozen outputs out.
+5. When the list is in force, `status` says
+   `Bond of 5000000.000000000 OMB: it counts`.
+
+You can stop at any time: `thaw` the outputs and spend them. From that block on
+your signatures do not count, and `status` says
+`it does not count, an output is spent`. The others go on without you. There is
+no way back into the same list, and the next one needs a new proof.
+
 ## What the program says
 
 It logs one line when it votes and one when it signs. A problem is logged when it
@@ -144,6 +185,8 @@ begins, every ten minutes while it lasts, and when it is over.
 | `ombred is not synchronized` | It follows decisions, but does not vote. |
 | `… which ombred does not have on its main chain yet` | The others have decided on a block that your node does not know. If this lasts, your node is cut off, or the block is held back. |
 | `ombred refuses the signers' decision` | Your node is on a wrong chain, or somebody has the keys of three signers. Talk to the others. |
+| `This signer's bond does not count, so he does not vote: …` | Only for a signer from outside. An output is spent, or it is not 600 blocks old yet. |
+| `… but ombred still has too few signatures that count for it` | Only under a list with bonds: see below. |
 | `ombred refuses a chain with more work …` | Somebody mines a chain that goes far back, or your node is on the wrong one. Compare your chain with the others. The signer votes for yours, and three votes decide between the two. |
 | `After the long pause since height …` | See below. |
 | `This signer does not sign …` | It has signed another block for this height. Talk to the others. |
@@ -174,6 +217,21 @@ not vote for whatever chain it has found since.
 * If the others have another block, confirm nothing. Somebody has a false chain.
   Find out who, and let his node change over with `checkpoints.json`:
   [When your node raises the alarm](SIGNED_CHECKPOINTS.md#when-your-node-raises-the-alarm).
+
+## A decision without enough signatures
+
+This is for lists with bonds only. There, `ombred` does not follow the contract,
+but three signatures that count. A signer signs a block that his `ombred` has on
+its main chain, or one that he has voted for since his program started. So if the
+decision is about a fork, and most of the nodes have left the decided block since,
+two signatures may be all there are. Then nothing is final any more, and a message
+about the decision stays in the logs.
+
+Compare your chains. If the decided block is a good one, the signers whose
+`ombred` does not have it write it into `checkpoints.json`:
+[When your node raises the alarm](SIGNED_CHECKPOINTS.md#when-your-node-raises-the-alarm).
+Their nodes change over, and they sign. If it is a false one, sign nothing: it
+takes a new list.
 
 ## Keys
 

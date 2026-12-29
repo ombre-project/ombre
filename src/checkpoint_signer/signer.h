@@ -76,6 +76,13 @@ namespace checkpoint_signer
      * @param signatures gets how many ombred knows for it
      */
     virtual bool submit(const cryptonote::checkpoint_record &record, cryptonote::checkpoint_state &state, uint64_t &signatures) = 0;
+
+    /**
+     * @brief asks whether a signer's signature counts for a block of the main chain, as far as his bond is concerned
+     *
+     * @param reason gets what is wrong with the bond, if it does not
+     */
+    virtual bool get_bond(uint64_t height, const cryptonote::signer_key &key, bool &counts, std::string &reason) = 0;
   };
 
   /**
@@ -232,13 +239,11 @@ namespace checkpoint_signer
      * Work alone does not make a node undo more than 600 blocks that it has had for ten hours, but a checkpoint does. So the
      * first decision after a long pause takes all nodes along, even those that have refused its chain. An ombred that was off,
      * or that has just switched, may be on such a chain. One that has seen the last ten hours has refused it, too.
-     *
-     * @param round the height that is to be settled now
      */
-    bool check_pause(const contract_state &state, const node::info &info, uint64_t round, clock::time_point now) const;
+    bool check_pause(const contract_state &state, const node::info &info, clock::time_point now) const;
 
-    //! whether the last decision is that long ago; the first ones of a new list follow the last ones of the old list
-    bool is_long_pause(const contract_state &state, const node::info &info, uint64_t round) const;
+    //! whether a block above the last decision may be firm already; the first ones of a new list follow the last ones of the old list
+    bool is_long_pause(const contract_state &state, const node::info &info) const;
 
   private:
     void read_contract(const cryptonote::signer_list &list, clock::time_point now);
@@ -270,6 +275,7 @@ namespace checkpoint_signer
     clock::time_point m_vote_void;                //!< when no block can take it in any more
 
     boost::optional<cryptonote::signed_checkpoint> m_decision; //!< the last one that ombred has got from here
+    clock::time_point m_decided;                  //!< when it got it
     bool m_complete;                              //!< whether it has enough signatures there
     clock::time_point m_next_submit;
   };

@@ -129,10 +129,6 @@ namespace cryptonote
     const std::lock_guard<std::mutex> lock(m_mutex);
     const uint64_t now = get_time();
 
-    // The node says when blocks leave the main chain. But another program may have changed the database while it was off.
-    while (!m_marks.empty() && get_hash(m_marks.back().height) != m_marks.back().hash)
-      m_marks.pop_back();
-
     if (has_jumped(top))
       m_followed_since = now;
     if (m_marks.empty() || top > m_marks.back().height)
@@ -208,7 +204,7 @@ namespace cryptonote
     return get_time() - m_followed_since;
   }
   //---------------------------------------------------------------------------
-  void chain_watch::load(const std::string &path)
+  void chain_watch::load(const std::string &path, const main_chain &get_hash)
   {
     const std::lock_guard<std::mutex> lock(m_mutex);
     m_path = path;
@@ -240,6 +236,16 @@ namespace cryptonote
       m_marks.back().height = get_number(blob, at);
       m_marks.back().hash = ::get_hash(blob, at);
       m_marks.back().since = get_number(blob, at);
+    }
+
+    // Another program may have changed the database while the node was off. This has to come out now: when blocks leave the main
+    // chain, forget_from() gives the last one that stays the time of the marks above it.
+    while (!m_marks.empty() && get_hash(m_marks.back().height) != m_marks.back().hash)
+      m_marks.pop_back();
+    if (get_hash(m_firm_height) != m_firm_hash)
+    {
+      m_firm_height = 0;
+      m_firm_hash = get_hash(0);
     }
   }
   //---------------------------------------------------------------------------

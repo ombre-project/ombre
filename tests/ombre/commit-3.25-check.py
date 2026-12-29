@@ -65,7 +65,7 @@ CHANGES = {
     ),
     NODE: (
         "    if (m_nettype != FAKECHAIN || command_line::get_arg(vm, arg_regtest_on))\n",
-        "      m_blockchain_storage.get_watch().load(chain_watch_path);\n",
+        "      m_blockchain_storage.load_watch(chain_watch_path);\n",
         "    m_blockchain_storage.get_watch().store();\n",
     ),
     HANDLER: (
@@ -75,8 +75,8 @@ CHANGES = {
         "    context.m_last_request_time = boost::date_time::not_a_date_time;\n    context.m_state = cryptonote_connection_context::state_synchronizing;\n",
     ),
     RPC_SERVER: ("    res.refused_height = m_core.get_blockchain_storage().get_refused_height();\n",),
-    LOGIC: ("    if (!check_pause(*m_state, info, m_round, now))\n",),
-    PROGRAM: ("    if (!me.check_pause(state, info, round, clock::now()) && all.daemon->get_block_hash(round, hash))\n",),
+    LOGIC: ("    if (!check_pause(*m_state, info, now))\n",),
+    PROGRAM: ("    if (!me.check_pause(state, info, clock::now()) && all.daemon->get_block_hash(round, hash))\n",),
 }
 SPECIFICATION, GUIDE = "docs/SIGNED_CHECKPOINTS.md", "docs/CHECKPOINT_SIGNER.md"
 # what the documents must name, as the programs do it

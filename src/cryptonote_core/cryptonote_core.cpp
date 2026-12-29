@@ -232,7 +232,8 @@ namespace cryptonote
   };
   static const command_line::arg_descriptor<std::vector<std::string>> arg_test_signer_list  = {
     "test-signer-list"
-  , "For tests with --regtest: who signs checkpoints, as number:first_height:app_id:threshold:key,key,... with the keys in hex. Give this option once per list."
+  , "For tests with --regtest: who signs checkpoints, as number:first_height:app_id:threshold:key,key,... with the keys in hex, or with bonds "
+    "as number:first_height:app_id:threshold:bond:signer,signer,... where a signer is key/exempt or key/address/proof. Give this option once per list."
   };
   static const command_line::arg_descriptor<std::string> arg_test_reorg_limit  = {
     "test-reorg-limit"
@@ -528,7 +529,8 @@ namespace cryptonote
     }
     if (no_notary)
       signer_lists.clear();
-    CHECK_AND_ASSERT_MES(m_blockchain_storage.get_signed_checkpoints().init(m_nettype, signer_lists), false, "The lists of checkpoint signers are not possible");
+    std::string signer_error;
+    CHECK_AND_ASSERT_MES(m_blockchain_storage.init_signers(m_nettype, signer_lists, signer_error), false, "The lists of checkpoint signers are not possible: " << signer_error);
     const std::string test_reorg_limit = command_line::get_arg(vm, arg_test_reorg_limit);
     if (!test_reorg_limit.empty())
     {
@@ -785,7 +787,7 @@ namespace cryptonote
       m_blockchain_storage.get_db().drop_alt_blocks();
 
     if (!m_blockchain_storage.get_db().is_read_only())
-      m_blockchain_storage.get_watch().load(chain_watch_path);
+      m_blockchain_storage.load_watch(chain_watch_path);
 
     // Ombre: the last final signed checkpoint counts from the start, before any peer can offer another chain
     if (!signer_lists.empty() && !m_blockchain_storage.get_db().is_read_only())

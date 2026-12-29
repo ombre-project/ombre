@@ -292,7 +292,7 @@ TEST(chain_watch, another_program_has_changed_the_database)
 {
   temporary_file file;
   node one;
-  one.watch.load(file.path);
+  one.watch.load(file.path, one.get_hash);
   one.mine(1000);
   one.look();
   one.live(1000, 0, 120);
@@ -302,7 +302,7 @@ TEST(chain_watch, another_program_has_changed_the_database)
   // some blocks at the top are gone
   node next;
   next.chain.assign(one.chain.begin(), one.chain.end() - 300);
-  next.watch.load(file.path);
+  next.watch.load(file.path, next.get_hash);
   EXPECT_EQ(next.firm(), 1400u);
   next.look();
   next.live(700, 1, 120);
@@ -311,12 +311,47 @@ TEST(chain_watch, another_program_has_changed_the_database)
   // So is the firm one: nothing is known then. The new chain is shorter than the old one.
   next.chain.assign(one.chain.begin(), one.chain.begin() + 1300);
   next.mine(600, 2);
-  next.watch.load(file.path);
+  next.watch.load(file.path, next.get_hash);
   EXPECT_EQ(next.firm(), 0u);
   next.look();
   EXPECT_EQ(next.firm(), 0u);
   next.wait(10 * HOUR);
   EXPECT_EQ(next.firm(), next.top() - 600);
+}
+
+TEST(chain_watch, another_database_and_a_switch_before_the_first_look)
+{
+  temporary_file file;
+  node one;
+  one.watch.load(file.path, one.get_hash);
+  one.mine(1000);
+  one.look();
+  one.live(1000, 0, 120);
+
+  // The file is of a chain that this database does not have. Before the node is in touch with anybody, blocks leave the main
+  // chain, under the old firm one or above it. What stays is as new as everything else.
+  for (const uint64_t gone : {100, 1000, 1600})
+  {
+    one.watch.store();
+    node next;
+    next.mine(2000, 1);
+    next.watch.load(file.path, next.get_hash);
+    next.replace(gone, gone + 1, 2);
+    EXPECT_EQ(next.firm(), 0u) << gone;
+    next.look();
+    next.wait(10 * HOUR - 1);
+    EXPECT_EQ(next.firm(), 0u) << gone;
+    next.wait(1);
+    EXPECT_EQ(next.firm(), next.top() - 600) << gone;
+  }
+
+  // with its own database, the last block that stays is as old as it is
+  one.watch.store();
+  node next;
+  next.chain = one.chain;
+  next.watch.load(file.path, next.get_hash);
+  next.replace(1000, 1001, 2);
+  EXPECT_EQ(next.firm(), 1000u);
 }
 
 TEST(chain_watch, follows_block_by_block)
@@ -370,7 +405,7 @@ TEST(chain_watch, keeps_the_count_in_a_file)
 {
   temporary_file file;
   node one;
-  one.watch.load(file.path);
+  one.watch.load(file.path, one.get_hash);
   one.mine(1000);
   one.look();
   one.live(700);
@@ -381,7 +416,7 @@ TEST(chain_watch, keeps_the_count_in_a_file)
   // days later, and no block has come
   node next;
   next.chain = one.chain;
-  next.watch.load(file.path);
+  next.watch.load(file.path, next.get_hash);
   EXPECT_EQ(next.firm(), firm);
   EXPECT_EQ(next.followed(), followed);
   next.look();
@@ -393,7 +428,7 @@ TEST(chain_watch, keeps_the_count_in_a_file)
   node later;
   later.chain = one.chain;
   later.mine(200);
-  later.watch.load(file.path);
+  later.watch.load(file.path, later.get_hash);
   EXPECT_EQ(later.followed(), 0u);
   later.look();
   EXPECT_EQ(later.followed(), 0u);
@@ -404,13 +439,13 @@ TEST(chain_watch, keeps_the_count_in_a_file)
   // the database belongs to another chain, or is empty
   node other;
   other.mine(3000, 7);
-  other.watch.load(file.path);
+  other.watch.load(file.path, other.get_hash);
   EXPECT_EQ(other.firm(), 0u);
   other.look();
   EXPECT_EQ(other.followed(), 0u);
   EXPECT_EQ(other.firm(), 0u);
   node empty;
-  empty.watch.load(file.path);
+  empty.watch.load(file.path, empty.get_hash);
   EXPECT_EQ(empty.firm(), 0u);
   EXPECT_EQ(empty.followed(), 0u);
   empty.look();
@@ -419,12 +454,12 @@ TEST(chain_watch, keeps_the_count_in_a_file)
   // it is written every ten minutes, so a crash costs no more
   node again;
   again.chain = one.chain;
-  again.watch.load(file.path);
+  again.watch.load(file.path, again.get_hash);
   again.look();
   again.live(25);
   node crashed;
   crashed.chain = again.chain;
-  crashed.watch.load(file.path);
+  crashed.watch.load(file.path, crashed.get_hash);
   EXPECT_GE(crashed.followed() + 600, again.followed());
   EXPECT_GE(crashed.firm() + 11, again.firm());
   EXPECT_LE(boost::filesystem::file_size(file.path), 40 * 1024u);
@@ -432,7 +467,7 @@ TEST(chain_watch, keeps_the_count_in_a_file)
   // and at once when blocks have gone
   again.replace(20, 21, 3);
   crashed.chain = again.chain;
-  crashed.watch.load(file.path);
+  crashed.watch.load(file.path, crashed.get_hash);
   EXPECT_EQ(crashed.followed(), again.followed());
   EXPECT_EQ(crashed.firm(), again.firm());
 }
@@ -441,7 +476,7 @@ TEST(chain_watch, damaged_file)
 {
   temporary_file file;
   node one;
-  one.watch.load(file.path);
+  one.watch.load(file.path, one.get_hash);
   one.mine(1000);
   one.look();
   one.live(700);
@@ -466,7 +501,7 @@ TEST(chain_watch, damaged_file)
     ASSERT_TRUE(epee::file_io_utils::save_string_to_file(file.path, blob));
     node next;
     next.chain = one.chain;
-    next.watch.load(file.path);
+    next.watch.load(file.path, next.get_hash);
     EXPECT_EQ(next.firm(), 0u);
     EXPECT_EQ(next.followed(), 0u);
     next.look();
@@ -477,6 +512,6 @@ TEST(chain_watch, damaged_file)
   ASSERT_TRUE(epee::file_io_utils::save_string_to_file(file.path, good));
   node next;
   next.chain = one.chain;
-  next.watch.load(file.path);
+  next.watch.load(file.path, next.get_hash);
   EXPECT_EQ(next.firm(), one.firm());
 }

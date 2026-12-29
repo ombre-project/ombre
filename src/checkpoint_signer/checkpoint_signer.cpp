@@ -45,6 +45,7 @@
 #include "api.h"
 #include "common/command_line.h"
 #include "common/util.h"
+#include "cryptonote_basic/cryptonote_format_utils.h"
 #include "file_io_utils.h"
 #include "misc_log_ex.h"
 #include "signer.h"
@@ -407,6 +408,14 @@ namespace
     const size_t number = me.get_number(*list);
     std::cout << "Signer list " << std::to_string(list->number) << ":                   " <<
         (number < list->keys.size() ? "this is signer " + std::to_string(number) : std::string("this key is not in it")) << std::endl;
+    if (list->bonds.count(number))
+    {
+      bool counts = false;
+      std::string reason = "ombred does not know this signer";
+      all.daemon->get_bond(info.top, all.key.get_public(), counts, reason);
+      std::cout << "Bond of " << cryptonote::print_money(list->bond) << " OMB: " << (counts ? "it counts" : "it does not count, " + reason) << std::endl;
+      good = good && counts;
+    }
     contract_state state;
     if (!all.contracts->read(*list, state))
       return 1;
@@ -421,7 +430,7 @@ namespace
     }
     me.check_progress(*list, state, round, clock::now());
     crypto::hash hash;
-    if (!me.check_pause(state, info, round, clock::now()) && all.daemon->get_block_hash(round, hash))
+    if (!me.check_pause(state, info, clock::now()) && all.daemon->get_block_hash(round, hash))
       std::cout << "If the other signers have the same block there: --confirm-block=" << round << ":" << epee::string_tools::pod_to_hex(hash) << std::endl;
     return good && number < list->keys.size() && all.complaints.empty() ? 0 : 1;
   }

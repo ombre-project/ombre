@@ -204,21 +204,21 @@ namespace checkpoint_signer
     m_confirmed = confirmed;
   }
   //---------------------------------------------------------------------------
-  bool signer::is_long_pause(const contract_state &state, const node::info &info, uint64_t round) const
+  bool signer::is_long_pause(const contract_state &state, const node::info &info) const
   {
-    return round > std::max(state.latest.height, info.final_height) + m_pause.blocks;
+    return info.top > std::max(state.latest.height, info.final_height) + m_pause.blocks;
   }
   //---------------------------------------------------------------------------
-  bool signer::check_pause(const contract_state &state, const node::info &info, uint64_t round, clock::time_point now) const
+  bool signer::check_pause(const contract_state &state, const node::info &info, clock::time_point now) const
   {
-    if (!is_long_pause(state, info, round))
+    if (!is_long_pause(state, info))
     {
       m_troubles.clear("pause");
       return true;
     }
 
     const uint64_t decided = std::max(state.latest.height, info.final_height);
-    const bool old = m_confirmed && m_confirmed->height + m_pause.blocks < round; // so is every block up to the last decision
+    const bool old = m_confirmed && m_confirmed->height + m_pause.blocks < info.top; // so is every block up to the last decision
     if (m_confirmed && !old)
     {
       if (is_on_main_chain(m_confirmed->height, m_confirmed->hash))
@@ -298,7 +298,7 @@ namespace checkpoint_signer
       m_troubles.set("refused", "ombred refuses a chain with more work, up to height " + std::to_string(info.refused_height) + ". Compare your chain with the other signers.", now);
     else
       m_troubles.clear("refused");
-    if (!is_long_pause(*m_state, info, round))
+    if (!is_long_pause(*m_state, info))
       m_troubles.clear("pause");
 
     // The state must be of this turn: three others may have settled it already, and then this vote is not needed
@@ -332,6 +332,7 @@ namespace checkpoint_signer
     if (!m_decision || *m_decision != decision)
     {
       m_decision = decision;
+      m_decided = now;
       m_complete = false;
       m_next_submit = now;
     }
@@ -353,10 +354,17 @@ namespace checkpoint_signer
     if (!m_node.submit(signed_before ? *m_file.get_last() : checkpoint_record{decision, {}}, state, signatures))
       return;
 
-    if (state == checkpoint_state::final && !signed_before)
+    // With bonds, ombred does not take the contract's word, which says nothing about whose votes have decided. It follows
+    // signatures that count, so they have to come first: for a block that ombred has, or one that this signer has voted for,
+    // even if ombred has left it meanwhile.
+    const bool with_bonds = !list.bonds.empty();
+    const bool voted = with_bonds && m_voted && *m_voted == block_ref{decision.height, decision.hash};
+    const bool ready = !signed_before && (state == checkpoint_state::final || (with_bonds && state == checkpoint_state::pending));
+    const bool here = ready && is_on_main_chain(decision.height, decision.hash) && is_on_main_chain(decision.prev_height, decision.prev_hash);
+    if (ready && !here && state == checkpoint_state::final)
+      return;
+    if (ready && (here || voted))
     {
-      if (!is_on_main_chain(decision.height, decision.hash) || !is_on_main_chain(decision.prev_height, decision.prev_hash))
-        return;
       std::string error;
       const boost::optional<checkpoint_record> record = m_file.sign(m_key, static_cast<uint8_t>(number), decision, error);
       if (!record)
@@ -379,7 +387,10 @@ namespace checkpoint_signer
         m_next_submit = now + m_turn * 6;         // then ombred passes the signature on again
         break;
       case checkpoint_state::pending:
-        m_troubles.set("decision", "The signers have decided on " + block + ", which ombred does not have on its main chain yet", now);
+        if (!with_bonds || (!signed_before && !here && !voted))
+          m_troubles.set("decision", "The signers have decided on " + block + ", which ombred does not have on its main chain yet", now);
+        else if (now >= m_decided + m_turn * 12)
+          m_troubles.set("decision", "The signers have decided on " + block + ", but ombred still has too few signatures that count for it", now);
         break;
       case checkpoint_state::refused:
         m_troubles.set("decision", "ombred refuses the signers' decision on " + block + ": its log says why. "
@@ -391,8 +402,20 @@ namespace checkpoint_signer
   //---------------------------------------------------------------------------
   void signer::vote(const signer_list &list, size_t number, const node::info &info, clock::time_point now)
   {
-    if (!check_pause(*m_state, info, m_round, now))
+    if (!check_pause(*m_state, info, now))
       return;
+    if (list.bonds.count(number))
+    {
+      bool counts = false;
+      std::string reason;
+      const bool known = m_node.get_bond(m_round, m_key.get_public(), counts, reason);
+      if (!known || !counts)
+      {
+        m_troubles.set("bond", "This signer's bond does not count, so he does not vote: " + (known ? reason : "ombred does not know him"), now);
+        return;
+      }
+      m_troubles.clear("bond");
+    }
     block_ref block{m_round, {}};
     if (!m_node.get_block_hash(m_round, block.hash))
       return;

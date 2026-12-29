@@ -26,12 +26,27 @@
 // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+#include <algorithm>
 #include <thread>
+#include <boost/uuid/nil_generator.hpp>
+#include <sodium/crypto_sign.h>
 
 #include "chaingen.h"
 #include "signed_checkpoints.h"
+#include "../reserve_proof.h"
 
 using namespace cryptonote;
+typedef signed_checkpoints::verdict verdict;
+
+// Everybody knows these keys: the seed of the signer with this number is one byte, 32 times.
+static std::pair<signer_key, std::array<uint8_t, crypto_sign_SECRETKEYBYTES>> make_signer_keys(uint8_t number)
+{
+  std::array<uint8_t, crypto_sign_SEEDBYTES> seed;
+  seed.fill(number + 1);
+  std::pair<signer_key, std::array<uint8_t, crypto_sign_SECRETKEYBYTES>> keys;
+  crypto_sign_seed_keypair(keys.first.data(), keys.second.data(), seed.data());
+  return keys;
+}
 
 std::vector<block> signed_checkpoint_base::add_blocks(std::vector<test_event_entry>& events, test_generator& generator, const account_base& miner, const block& prev, size_t count)
 {
@@ -73,6 +88,57 @@ bool signed_checkpoint_base::set_limit(core& c, uint64_t seconds)
 {
   c.get_blockchain_storage().get_watch().set_limit(5, seconds);
   c.watch_chain(true);
+  return true;
+}
+
+bool signed_checkpoint_base::set_signers(core& c, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signed_checkpoint_base::set_signers");
+  const account_keys& keys = boost::get<account_base>(events[1]).get_keys();
+  const transaction reward = get_blocks(events)[1].miner_tx;
+  signer_list list{1, 0, 1000, 3, {}};
+  for (uint8_t number = 0; number < 5; ++number)
+    list.keys.push_back(make_signer_keys(number).first);
+  const size_t last = reward.vout.size() - 1; // the biggest one
+  list.bond = reward.vout[last].amount;
+  list.bonds[3] = {get_account_address_as_str(FAKECHAIN, false, keys.m_account_address),
+      reserve_proof::make(keys, signer_bonds::get_message(FAKECHAIN, 1, list.keys[3]), {{get_transaction_hash(reward), reward, last}})};
+  std::string error;
+  const bool good = c.get_blockchain_storage().init_signers(FAKECHAIN, {list}, error);
+  CHECK_AND_ASSERT_MES(good, false, "the signer list is not possible: " << error);
+  c.get_blockchain_storage().get_bonds().set_limits(2, 1000);
+  return true;
+}
+
+verdict signed_checkpoint_base::sign(core& c, const signed_checkpoint& checkpoint, std::initializer_list<uint8_t> signers)
+{
+  checkpoint_record record{checkpoint, {}};
+  const std::string message = checkpoint.to_blob();
+  for (const uint8_t number : signers)
+    crypto_sign_detached(record.signatures[number].data(), NULL, reinterpret_cast<const unsigned char*>(message.data()), message.size(), make_signer_keys(number).second.data());
+  std::string reason;
+  boost::uuids::uuid peer = boost::uuids::nil_uuid();
+  peer.data[0] = 1;
+  return c.handle_checkpoint(record.to_blob(), peer, reason);
+}
+
+transaction signed_checkpoint_base::spend(const std::vector<test_event_entry>& events, const account_base& outsider, const account_base& to, const block& head)
+{
+  // the default fee of these tests is more than one block reward
+  const uint64_t fee = COIN;
+  transaction tx;
+  construct_tx_to_key(events, tx, head, outsider, to, get_outs_money_amount(get_blocks(events)[1].miner_tx) - fee, fee, 0);
+  return tx;
+}
+
+bool signed_checkpoint_base::forget_transactions(core& c)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signed_checkpoint_base::forget_transactions");
+  std::vector<crypto::hash> ids;
+  c.get_pool_transaction_hashes(ids, true);
+  CHECK_TEST_CONDITION(!ids.empty());
+  c.get_blockchain_storage().flush_txes_from_pool(ids);
+  CHECK_EQ(0, c.get_pool_transactions_count(true));
   return true;
 }
 
@@ -751,4 +817,444 @@ bool reorg_limit_invalid_branch::check_not_switched(core& c, size_t ev_index, co
 bool reorg_limit_invalid_branch::check_refused(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
 {
   return check(c, get_blocks(events)[10], 0, 0, 5 + 8, 11);
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_spent_on_the_main_chain::signer_bond_spent_on_the_main_chain()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_spent_on_the_main_chain, sign_all);
+}
+
+bool signer_bond_spent_on_the_main_chain::generate(std::vector<test_event_entry>& events) const
+{
+  // number of the block, height in brackets where it differs:
+  //   0 - 1 (the bond) - ... - 65 - 66 (spends it) - ... - 70
+  //                             \ 71(66) - 72(67)* - 73(68)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 64);
+  const transaction spent = spend(events, outsider, miner, main_chain[64]);
+  events.push_back(spent);
+  MAKE_NEXT_BLOCK_TX1(events, spending, main_chain[64], miner, spent);
+  add_blocks(events, generator, miner, spending, 4);
+  add_blocks(events, generator, miner, main_chain[64], 3);
+  DO_CALLBACK(events, "sign_all");
+  return true;
+}
+
+bool signer_bond_spent_on_the_main_chain::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_spent_on_the_main_chain::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+
+  // in the block that spends it, his signature does not count any more; in the one before, it does
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[66], blocks[0]), {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[70], blocks[0]), {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[65], blocks[0]), {0, 2, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 65, 0, 3));
+
+  // the other chain does not spend it, so there it counts, and the node switches although this chain has more work
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[72], blocks[65]), {1, 2, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[73], 67, 0, 0));
+  std::string record;
+  CHECK_EQ(67, c.get_last_checkpoint(&record));
+  checkpoint_record complete;
+  CHECK_TEST_CONDITION(checkpoint_record::from_blob(record, complete));
+  CHECK_EQ(3, complete.signatures.size());
+  return true;
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_spent_on_a_branch::signer_bond_spent_on_a_branch()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_spent_on_a_branch, sign_all);
+}
+
+bool signer_bond_spent_on_a_branch::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - ... - 65 - 66 - ... - 70
+  //                             \ 71(66) (spends it) - 72(67)* - 73(68)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 69);
+  const transaction spent = spend(events, outsider, miner, main_chain[64]);
+  events.push_back(spent);
+  MAKE_NEXT_BLOCK_TX1(events, spending, main_chain[64], miner, spent);
+  add_blocks(events, generator, miner, spending, 2);
+  DO_CALLBACK(events, "sign_all");
+  return true;
+}
+
+bool signer_bond_spent_on_a_branch::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_spent_on_a_branch::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+
+  // a new output is worth nothing yet
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[2], blocks[0]), {2, 3, 4}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+
+  const signed_checkpoint there = make_checkpoint(blocks[72], blocks[0]);
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, there, {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  CHECK_EQ(0, c.get_last_checkpoint());
+  // the same again changes nothing, but with a third exempt signature it does not matter what signer 3 holds
+  CHECK_TEST_CONDITION(verdict::ignored == sign(c, there, {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  CHECK_TEST_CONDITION(verdict::complete == sign(c, there, {4}));
+  return check(c, blocks[73], 67, 0, 0);
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_before_the_block::signer_bond_before_the_block()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_before_the_block, sign_all);
+  REGISTER_CALLBACK_METHOD(signer_bond_before_the_block, check_not_switched);
+  REGISTER_CALLBACK_METHOD(signer_bond_before_the_block, check_switched);
+}
+
+bool signer_bond_before_the_block::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - ... - 65 - 66 - ... - 70
+  //                            | \ 71(66) - 72(67) (spends it)*
+  //                             \ 73(66) - 74(67) - 75(68)*
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 69);
+  DO_CALLBACK(events, "sign_all");
+  const block branch = add_blocks(events, generator, miner, main_chain[64], 1)[1];
+  const transaction spent = spend(events, outsider, miner, main_chain[64]);
+  events.push_back(spent);
+  MAKE_NEXT_BLOCK_TX1(events, spending, branch, miner, spent);
+  DO_CALLBACK(events, "check_not_switched");
+  add_blocks(events, generator, miner, main_chain[64], 3);
+  DO_CALLBACK(events, "check_switched");
+  return true;
+}
+
+bool signer_bond_before_the_block::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_before_the_block::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[72], blocks[0]), {0, 1, 3}));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[75], blocks[0]), {0, 2, 3}));
+  // nobody can say yet whether they count, so the node does not say that something is pending
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 0));
+  CHECK_EQ(2, c.get_blockchain_storage().get_signed_checkpoints().get_claims().size());
+  return true;
+}
+
+bool signer_bond_before_the_block::check_not_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_before_the_block::check_not_switched");
+  CHECK_TEST_CONDITION(check(c, get_blocks(events)[70], 0, 0, 2));
+  CHECK_EQ(1, c.get_blockchain_storage().get_signed_checkpoints().get_claims().size());
+  return true;
+}
+
+bool signer_bond_before_the_block::check_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  // Blocks 66 to 70 are gone. The other branch stays, but it lacks the final checkpoint.
+  return check(c, get_blocks(events)[75], 68, 0, 2);
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_other_height::signer_bond_other_height()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_other_height, sign_all);
+  REGISTER_CALLBACK_METHOD(signer_bond_other_height, check_not_switched);
+}
+
+bool signer_bond_other_height::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - ... - 65 - 66 (spends it) - ... - 70 - 71 - ... - 75
+  //                                                          \ 76(71)* - 77(72)*
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 64);
+  const transaction spent = spend(events, outsider, miner, main_chain[64]);
+  events.push_back(spent);
+  MAKE_NEXT_BLOCK_TX1(events, spending, main_chain[64], miner, spent);
+  const std::vector<block> last = add_blocks(events, generator, miner, spending, 9);
+  const std::vector<block> branch = add_blocks(events, generator, miner, last[4], 1);
+  DO_CALLBACK(events, "sign_all");
+  add_blocks(events, generator, miner, branch[1], 1);
+  DO_CALLBACK(events, "check_not_switched");
+  return true;
+}
+
+bool signer_bond_other_height::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_other_height::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  // If the node went by the height that the signers name, the chains would part below the block that spends the bond, and the
+  // signature would count. And if it then remembered that for this block, the right height would do, too.
+  signed_checkpoint checkpoint = make_checkpoint(blocks[76], blocks[0]);
+  for (const uint64_t height : {10, 65, 66, 70})
+  {
+    checkpoint.height = height;
+    CHECK_TEST_CONDITION(verdict::claimed == sign(c, checkpoint, {0, 1, 3}));
+    CHECK_TEST_CONDITION(check(c, blocks[75], 0, 0, 1));
+  }
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[76], blocks[0]), {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[75], 0, 0, 1));
+  checkpoint.height = 1000;
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, checkpoint, {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[75], 0, 0, 1));
+
+  // and for a block that is not there yet
+  checkpoint = make_checkpoint(blocks[77], blocks[0]);
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, checkpoint, {0, 2, 3}));
+  checkpoint.height = 65;
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, checkpoint, {1, 2, 3}));
+  return check(c, blocks[75], 0, 0, 1);
+}
+
+bool signer_bond_other_height::check_not_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_other_height::check_not_switched");
+  CHECK_TEST_CONDITION(check(c, get_blocks(events)[75], 0, 0, 2));
+  CHECK_TEST_CONDITION(c.get_blockchain_storage().get_signed_checkpoints().get_claims().empty());
+  CHECK_EQ(0, c.get_last_checkpoint());
+  return true;
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_lost_transaction::signer_bond_lost_transaction()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_lost_transaction, forget_and_sign);
+  REGISTER_CALLBACK_METHOD(signer_bond_lost_transaction, forget);
+  REGISTER_CALLBACK_METHOD(signer_bond_lost_transaction, check_gone);
+  REGISTER_CALLBACK_METHOD(signer_bond_lost_transaction, check_switched);
+}
+
+bool signer_bond_lost_transaction::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - 2 - ... - 65 - 66 - ... - 70
+  //                                 \ 71(66) - 72(67) (with a transaction) - 73(68)* - 74(69)
+  // 72 to 74 come again two times, because they do not stay without the transaction
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 69);
+  const block branch = add_blocks(events, generator, miner, main_chain[64], 1)[1];
+  transaction tx;
+  construct_tx_to_key(events, tx, main_chain[64], miner, outsider, 1000, TESTS_DEFAULT_FEE, 0);
+  events.push_back(tx);
+  MAKE_NEXT_BLOCK_TX1(events, with_tx, branch, miner, tx);
+  const std::vector<block> last = add_blocks(events, generator, miner, with_tx, 2);
+  DO_CALLBACK(events, "forget_and_sign");
+
+  events.push_back(tx);
+  events.push_back(with_tx);
+  DO_CALLBACK(events, "forget");
+  events.push_back(last[1]);
+  DO_CALLBACK(events, "check_gone");
+
+  events.push_back(tx);
+  events.push_back(with_tx);
+  events.push_back(last[1]);
+  events.push_back(last[2]);
+  DO_CALLBACK(events, "check_switched");
+  return true;
+}
+
+bool signer_bond_lost_transaction::forget_and_sign(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_lost_transaction::forget_and_sign");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 4));
+  CHECK_TEST_CONDITION(forget_transactions(c));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[73], blocks[65]), {0, 1, 3}));
+  return check_gone(c, ev_index, events);
+}
+
+bool signer_bond_lost_transaction::forget(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return check(c, get_blocks(events)[70], 0, 0, 2) && forget_transactions(c);
+}
+
+bool signer_bond_lost_transaction::check_gone(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_lost_transaction::check_gone");
+  // This says nothing about the bond, so nothing is remembered. Only the block below the one without its transaction stays.
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 1));
+  CHECK_TEST_CONDITION(c.have_block(get_block_hash(blocks[71])));
+  CHECK_EQ(1, c.get_blockchain_storage().get_signed_checkpoints().get_claims().size());
+  return true;
+}
+
+bool signer_bond_lost_transaction::check_switched(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  return check(c, get_blocks(events)[74], 68, 0, 0);
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_wrong_branch::signer_bond_wrong_branch()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_wrong_branch, sign_all);
+}
+
+bool signer_bond_wrong_branch::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - ... - 65 - 66 - ... - 70
+  //                             \ 71(66) - 72(67), whose miner takes too much - 73(68)* - 74(69)
+  //                                     \ 75(67) - 76(68)*
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 69);
+  const block branch = add_blocks(events, generator, miner, main_chain[64], 1)[1];
+  add_bad_block(events, generator, miner, branch);
+  add_blocks(events, generator, miner, boost::get<block>(events.back()), 2);
+  add_blocks(events, generator, miner, branch, 2);
+  DO_CALLBACK(events, "sign_all");
+  return true;
+}
+
+bool signer_bond_wrong_branch::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_wrong_branch::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 6));
+  const signed_checkpoints& points = c.get_blockchain_storage().get_signed_checkpoints();
+
+  // the block that they name as the one before is on the other chain: once for our chain, once for the branch
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[69], blocks[71]), {0, 1, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 6));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[73], blocks[67]), {0, 2, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 6));
+  CHECK_TEST_CONDITION(points.get_claims().empty());
+
+  // The node tries to switch, and finds that the branch is not valid. The signatures would still count, but nothing is decided.
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[73], blocks[65]), {1, 2, 3}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  CHECK_EQ(1, points.get_claims().size());
+  CHECK_EQ(0, c.get_last_checkpoint());
+
+  // a lower one is not held up by all this
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[66], blocks[65]), {0, 3, 4}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 66, 0, 3));
+  CHECK_EQ(66, c.get_last_checkpoint());
+
+  // this branch is valid, but it lacks the final one
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[76], blocks[65]), {2, 3, 4}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 66, 0, 3));
+  CHECK_EQ(66, c.get_last_checkpoint());
+  // and the next one of the same signers counts again
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[69], blocks[66]), {2, 3, 4}));
+  return check(c, blocks[70], 69, 0, 3);
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_nobody_vouches::signer_bond_nobody_vouches()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_nobody_vouches, sign_all);
+}
+
+bool signer_bond_nobody_vouches::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - ... - 65 - 66 - ... - 70
+  //                             \ 71(66) - 72(67)* - 73(68)
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 69);
+  add_blocks(events, generator, miner, main_chain[64], 3);
+  DO_CALLBACK(events, "sign_all");
+  return true;
+}
+
+bool signer_bond_nobody_vouches::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_nobody_vouches::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+
+  // the contract has decided, but the votes in there may be of signers without a bond
+  const signed_checkpoint there = make_checkpoint(blocks[72], blocks[0]), here = make_checkpoint(blocks[67], blocks[0]);
+  for (const signed_checkpoint& one : {there, here})
+  {
+    CHECK_TEST_CONDITION(checkpoint_state::pending == c.follow_signed_checkpoint(one));
+    CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  }
+  CHECK_TEST_CONDITION(checkpoint_state::refused == c.follow_signed_checkpoint(make_checkpoint(blocks[67], blocks[71])));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+
+  // two signatures are not enough either, and the third one is
+  CHECK_TEST_CONDITION(verdict::kept == sign(c, there, {0, 3}));
+  CHECK_TEST_CONDITION(checkpoint_state::pending == c.follow_signed_checkpoint(there));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 0, 0, 3));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, there, {1}));
+  CHECK_TEST_CONDITION(checkpoint_state::final == c.follow_signed_checkpoint(there));
+  return check(c, blocks[73], 67, 0, 0);
+}
+
+//-----------------------------------------------------------------------------------------------------
+signer_bond_out_for_good::signer_bond_out_for_good()
+{
+  REGISTER_CALLBACK_METHOD(signer_bond_out_for_good, sign_all);
+}
+
+bool signer_bond_out_for_good::generate(std::vector<test_event_entry>& events) const
+{
+  //   0 - 1 (the bond) - ... - 65 - 66 (spends it) - ... - 70
+  GENERATE_ACCOUNT(miner);
+  MAKE_GENESIS_BLOCK(events, genesis, miner, 1338224400);
+  MAKE_ACCOUNT(events, outsider);
+  const std::vector<block> main_chain = add_blocks(events, generator, miner, add_blocks(events, generator, outsider, genesis, 1)[1], 64);
+  const transaction spent = spend(events, outsider, miner, main_chain[64]);
+  events.push_back(spent);
+  MAKE_NEXT_BLOCK_TX1(events, spending, main_chain[64], miner, spent);
+  add_blocks(events, generator, miner, spending, 4);
+  DO_CALLBACK(events, "sign_all");
+  return true;
+}
+
+bool signer_bond_out_for_good::sign_all(core& c, size_t ev_index, const std::vector<test_event_entry>& events)
+{
+  DEFINE_TESTS_ERROR_CONTEXT("signer_bond_out_for_good::sign_all");
+  const std::vector<block> blocks = get_blocks(events);
+  CHECK_TEST_CONDITION(set_signers(c, events));
+  const auto count = [&c](const block& b, const block& prev) {
+    return c.get_blockchain_storage().get_signed_checkpoints().find(make_checkpoint(b, prev)).signatures.size();
+  };
+
+  // below the block that spends it, he is still in
+  CHECK_TEST_CONDITION(verdict::complete == sign(c, make_checkpoint(blocks[65], blocks[0]), {0, 1, 2}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 65, 0, 0));
+  CHECK_TEST_CONDITION(verdict::kept == sign(c, make_checkpoint(blocks[67], blocks[65]), {3}));
+  CHECK_EQ(1, count(blocks[67], blocks[65]));
+
+  // from there on, nobody even looks at what he signs
+  CHECK_TEST_CONDITION(verdict::complete == sign(c, make_checkpoint(blocks[66], blocks[65]), {0, 1, 2}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 66, 0, 0));
+  CHECK_TEST_CONDITION(verdict::ignored == sign(c, make_checkpoint(blocks[68], blocks[66]), {3}));
+  CHECK_EQ(0, count(blocks[68], blocks[66]));
+  CHECK_TEST_CONDITION(verdict::kept == sign(c, make_checkpoint(blocks[68], blocks[66]), {0, 1, 3}));
+  CHECK_EQ(2, count(blocks[68], blocks[66]));
+  CHECK_TEST_CONDITION(verdict::complete == sign(c, make_checkpoint(blocks[68], blocks[66]), {4}));
+  CHECK_TEST_CONDITION(check(c, blocks[70], 68, 0, 0));
+
+  // when somebody pops these blocks, he is in again
+  c.get_blockchain_storage().pop_blocks(5);
+  CHECK_TEST_CONDITION(check(c, blocks[65], 0, 68, 0));
+  CHECK_TEST_CONDITION(verdict::claimed == sign(c, make_checkpoint(blocks[70], blocks[68]), {0, 1, 3}));
+  CHECK_EQ(3, count(blocks[70], blocks[68]));
+  return true;
 }

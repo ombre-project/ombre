@@ -39,9 +39,12 @@ class Daemon(object):
         self.port = port
         self.rpc = JSONRPC('{protocol}://{host}:{port}'.format(protocol=protocol, host=host, port=port if port else base+idx))
 
-    def get_checkpoint(self):
+    def get_checkpoint(self, height = 0):
         get_checkpoint = {
             'method': 'get_checkpoint',
+            'params': {
+                'height': height,
+            },
             'jsonrpc': '2.0',
             'id': '0'
         }
