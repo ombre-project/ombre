@@ -778,23 +778,27 @@ TEST_F(signer_bonds_test, proofs_that_the_outputs_show_to_be_wrong)
   EXPECT_EQ(look(18, prove({{more_keys, 1}, {more_keys, 0}})), state::wrong);
 
   // whoever signs himself can write what he wants, but it does not fit
-  const auto with = [&](const std::function<void(std::vector<reserve_proof::entry>&)> &change) { return look(1, prove({{one, 0}, {one, 1}}, change)); };
-  EXPECT_EQ(with([](std::vector<reserve_proof::entry> &entries) {}), state::good);
-  EXPECT_EQ(with([](std::vector<reserve_proof::entry> &entries) { std::swap(entries[0].index_in_tx, entries[1].index_in_tx); }), state::wrong);
-  EXPECT_EQ(with([](std::vector<reserve_proof::entry> &entries) { std::swap(entries[0].key_image, entries[1].key_image); }), state::wrong);
-  EXPECT_EQ(with([](std::vector<reserve_proof::entry> &entries) { entries[1].index_in_tx = 2; }), state::wrong);
-  EXPECT_EQ(with([](std::vector<reserve_proof::entry> &entries) { entries[1].index_in_tx = 3; }), state::wrong);                // there are three
-  EXPECT_EQ(with([](std::vector<reserve_proof::entry> &entries) { entries[1].index_in_tx = uint64_t(-1); }), state::wrong);
-  EXPECT_EQ(with([&](std::vector<reserve_proof::entry> &entries) { entries[1].key_image = outsider.get_key_image(one, 2); }), state::wrong);
-  EXPECT_EQ(with([&](std::vector<reserve_proof::entry> &entries) { entries[1].txid = not_his.id; entries[1].index_in_tx = 0; }), state::wrong);
-  EXPECT_EQ(with([&](std::vector<reserve_proof::entry> &entries) { entries[1].txid = crypto::rand<crypto::hash>(); }), state::missing);
+  // Avoid lambdas directly inside EXPECT_EQ() because bundled gtest uses sizeof() (illegal before C++20).
+  const auto check_with = [&](state expected, const std::function<void(std::vector<reserve_proof::entry>&)> &change) {
+    EXPECT_EQ(look(1, prove({{one, 0}, {one, 1}}, change)), expected);
+  };
+  check_with(state::good, [](std::vector<reserve_proof::entry> &entries) {});
+  check_with(state::wrong, [](std::vector<reserve_proof::entry> &entries) { std::swap(entries[0].index_in_tx, entries[1].index_in_tx); });
+  check_with(state::wrong, [](std::vector<reserve_proof::entry> &entries) { std::swap(entries[0].key_image, entries[1].key_image); });
+  check_with(state::wrong, [](std::vector<reserve_proof::entry> &entries) { entries[1].index_in_tx = 2; });
+  check_with(state::wrong, [](std::vector<reserve_proof::entry> &entries) { entries[1].index_in_tx = 3; });                // there are three
+  check_with(state::wrong, [](std::vector<reserve_proof::entry> &entries) { entries[1].index_in_tx = uint64_t(-1); });
+  check_with(state::wrong, [&](std::vector<reserve_proof::entry> &entries) { entries[1].key_image = outsider.get_key_image(one, 2); });
+  check_with(state::wrong, [&](std::vector<reserve_proof::entry> &entries) { entries[1].txid = not_his.id; entries[1].index_in_tx = 0; });
+  check_with(state::missing, [&](std::vector<reserve_proof::entry> &entries) { entries[1].txid = crypto::rand<crypto::hash>(); });
   // the key image of an output that he has spent already, so that nobody sees it
   const payment spent = outsider.pay({5});
   db.add({spent});
   db.add({make_spend({outsider.get_key_image(spent, 0)})});
   db.add_empty(5);
   EXPECT_EQ(look(1, prove({{one, 0}})), state::good);
-  EXPECT_EQ(init(1, prove({{spent, 0}}, [&](std::vector<reserve_proof::entry> &entries) { entries[0].key_image = outsider.get_key_image(one, 0); })), "");
+  const std::string forged = prove({{spent, 0}}, [&](std::vector<reserve_proof::entry> &entries) { entries[0].key_image = outsider.get_key_image(one, 0); });
+  EXPECT_EQ(init(1, forged), "");
   EXPECT_EQ(get(12), state::wrong);
 }
 

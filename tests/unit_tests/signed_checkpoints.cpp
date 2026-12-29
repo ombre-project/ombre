@@ -535,6 +535,23 @@ TEST_F(bonds_test, accepted_in_any_order)
   EXPECT_TRUE(get_claims().empty());
 }
 
+TEST_F(bonds_test, accepted_claim_keeps_signatures_after_replacement)
+{
+  const signed_checkpoint first = make_checkpoint(100), next = make_checkpoint(105);
+  EXPECT_EQ(add(first, {0, 1, 3}).what, verdict::claimed);
+  const std::vector<checkpoint_record> before = points.get_claims();
+  ASSERT_EQ(before.size(), 1u);
+  // Before accept() runs, the same signers send a higher claim that replaces the slot in m_claims
+  EXPECT_EQ(add(next, {0, 1, 3}).what, verdict::claimed);
+  points.accept(before[0]);
+  EXPECT_EQ(points.get_last(), 100u);
+  EXPECT_EQ(signers_of(points.find(first)), (std::vector<int>{0, 1, 3}));
+  std::string record;
+  EXPECT_EQ(points.get_last(&record), 100u);
+  EXPECT_EQ(record, make_record(first, {0, 1, 3}).to_blob());
+  EXPECT_EQ(get_claims(), (claims{{105, {0, 1, 3}}}));
+}
+
 TEST_F(bonds_test, three_claims_of_the_same_signers_are_passed_on_per_minute)
 {
   // One stolen key and two spent bonds must not use up what the others need: neither those who sign claims, too, nor three

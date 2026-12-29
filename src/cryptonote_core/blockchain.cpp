@@ -2177,8 +2177,13 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
         bvc.m_verifivation_failed = true;
         return false;
       }
-      if (state == claim_state::good && !decision)
-        decision = claim.body;
+      if (state == claim_state::good)
+      {
+        if (!leads_to_checkpoint(claim.body, alt_chain))
+          refuse_signed_checkpoint(claim.body);
+        else if (!decision)
+          decision = claim.body;
+      }
     }
 
     // Ombre: if they have, its branch counts even if it has less work

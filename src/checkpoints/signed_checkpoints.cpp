@@ -509,8 +509,13 @@ namespace cryptonote
   void signed_checkpoints::accept(const checkpoint_record &claim)
   {
     const std::lock_guard<std::mutex> lock(m_mutex);
-    if (claim.body.height > m_seen) // otherwise another one has been faster
-      complete({claim.body, get_known(claim.body)});
+    if (claim.body.height <= m_seen) // otherwise another one has been faster
+      return;
+    // Keep verified signatures from `claim` even if a higher claim from the same signers replaced its slot meanwhile.
+    checkpoint_record accepted = claim;
+    const auto known = get_known(claim.body);
+    accepted.signatures.insert(known.begin(), known.end());
+    complete(accepted);
   }
   //---------------------------------------------------------------------------
   void signed_checkpoints::dismiss(const checkpoint_record &claim)
