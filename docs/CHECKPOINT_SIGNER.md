@@ -22,7 +22,8 @@ release will bring it.
   program believes only what two of them say. It asks each one about a thousand
   times a day, so compare that with the limits of a free plan.
 * About 65 ALGO a year. A vote costs 0.001 ALGO, and three votes settle a
-  height, so the signers take turns.
+  height, so the signers take turns. In a list with signers from outside, it
+  sometimes takes a fourth vote, and some of the five need up to 85 ALGO.
 
 Everybody can see on Algorand where a signer's ALGO come from. The three
 operators see his server's IP address, too.
@@ -119,15 +120,28 @@ sudo -u ombre-signer ombre-checkpoint-signer create-contract --config-file /etc/
   --signers KEY,KEY,KEY,KEY,KEY
 ```
 
-It starts with the first block, or with the last final checkpoint if there is
-one. After a theft, `--start-height` names the last good checkpoint instead. The
-command prints the line for the signer list, which a release then brings to all
-nodes. After that nobody owns the contract, and nobody can change or delete it.
+If some signers are from [outside](#a-signer-from-outside), it also takes the sum
+that each of them holds, in OMB, and their proofs. The others are `exempt`:
+
+```text
+--signers KEY/exempt,KEY/exempt,KEY/exempt,KEY/ADDRESS/PROOF,KEY/ADDRESS/PROOF --bond 5000000
+```
+
+The contract starts with the first block, or with the last final checkpoint if
+there is one. After a theft, `--start-height` names the last good checkpoint
+instead. The command prints the line for the signer list, which a release then
+brings to all nodes. After that nobody owns the contract, and nobody can change
+or delete it.
 
 `src/checkpoint_signer/contract.teal` is its source, and `contract.h` beside it
 holds the same program as Algorand runs it. The signers compare it with the
 contract on Algorand every time they read it. Anybody else can compare it with
 `approval-program` in the answer of any API to `/v2/applications/APP_ID`.
+
+Testnet's contract, `782320480`, is older and stays as it is. Its source is
+`contract-1.teal`, and the program knows it by its ID. It has nothing about
+signers from outside, and takes the same vote again and again. `status` shows the
+version of a contract: [Two contracts](SIGNED_CHECKPOINTS.md#two-contracts).
 
 ## A signer from outside
 
@@ -182,6 +196,7 @@ begins, every ten minutes while it lasts, and when it is over.
 | `Fewer than two Algorand APIs show contract …`, `No two Algorand APIs show the same state …` | The signer can do nothing now. The other four can. |
 | `Only two Algorand APIs answer, and one is far behind the other …` | One of the two has stopped, or lies. This signer votes again when the third one is back. |
 | `Algorand API …: contract … has another program` | The operator lies, or the signer list names a wrong contract. |
+| `Algorand API …: for contract …, signer … is exempt from a bond, but not in signer list …` | The same, or the contract was made for another list. With `has a bond`, it is the other way round. |
 | `ombred is not synchronized` | It follows decisions, but does not vote. |
 | `… which ombred does not have on its main chain yet` | The others have decided on a block that your node does not know. If this lasts, your node is cut off, or the block is held back. |
 | `ombred refuses the signers' decision` | Your node is on a wrong chain, or somebody has the keys of three signers. Talk to the others. |
@@ -190,9 +205,15 @@ begins, every ten minutes while it lasts, and when it is over.
 | `ombred refuses a chain with more work …` | Somebody mines a chain that goes far back, or your node is on the wrong one. Compare your chain with the others. The signer votes for yours, and three votes decide between the two. |
 | `After the long pause since height …` | See below. |
 | `This signer does not sign …` | It has signed another block for this height. Talk to the others. |
-| `The signers have not decided on any block since height …` | For ten blocks or more, fewer than three have voted for the same block. Look into the other signers' logs. |
+| `The signers have not decided on any block since height …` | For ten blocks or more, fewer than three have voted for the same block. In a list with bonds it says `and two of these without a bond`: two exempt signers must be among them. Look into the other signers' logs. |
 | `Another key signs for the Algorand account …` | Somebody else has your key. |
 | `The Algorand account … has …` | Less than 5 ALGO are left, which is about a month. |
+
+If somebody signs with your key, the log of your `ombred` says so:
+`CHECKPOINT ALARM: this node's signer has signed block …, but signer … has signed
+block … before`, or `signer … has signed two different checkpoints`. The first one
+also comes when you run two signers with the same key. Stop the program, and see
+[Keys](#keys).
 
 ## After a long pause
 
@@ -237,7 +258,8 @@ takes a new list.
 
 * **Stolen, or perhaps stolen:** stop the program and tell the others. With one or
   two stolen keys nothing can be decided against the other signers. It takes a
-  new list with new keys all the same.
+  new list with new keys all the same. Whoever has the key also has the account on
+  Algorand, so send no more ALGO there.
 * **Lost:** the other four go on without you. The next list brings a new key.
 * **Another server:** stop the program first. Then move `signer.key` and
   `signer.key.signed` together. The second file keeps you from signing two blocks

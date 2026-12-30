@@ -1185,7 +1185,7 @@ bool Blockchain::switch_to_alternative_blockchain(std::list<block_extended_info>
     {
       block_verification_context bvc = {};
       pool_supplement ps{};
-      bool r = handle_alternative_block(old_ch_ent, get_block_hash(old_ch_ent), bvc, ps);
+      bool r = handle_alternative_block(old_ch_ent, get_block_hash(old_ch_ent), bvc, ps, true);
       if(!r)
       {
         MERROR("Failed to push ex-main chain blocks to alternative chain ");
@@ -1926,7 +1926,7 @@ bool Blockchain::build_alt_chain(const crypto::hash &prev_id, std::list<block_ex
 // if so.  If not, we need to hang on to the block in case it becomes part of
 // a long forked chain eventually.
 bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id,
-  block_verification_context& bvc, pool_supplement& extra_block_txs)
+  block_verification_context& bvc, pool_supplement& extra_block_txs, bool disconnected)
 {
   LOG_PRINT_L3("Blockchain::" << __func__);
   CRITICAL_REGION_LOCAL(m_blockchain_lock);
@@ -2163,13 +2163,16 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
     m_db->add_alt_block(id, data, cryptonote::block_to_blob(bei.bl));
     alt_chain.push_back(bei);
 
-    // Ombre: the signers may have decided on this block. With bonds, only its branch says whether their signatures count.
+    // Ombre: the signers may have decided on this block. With bonds, only its branch says whether their signatures count. A
+    // claim for a block that has just left the main chain has come during this switch. The thread that has brought it waits for
+    // the end, and then it judges the claim. A switch within the switch would tell all listeners a wrong last block.
     boost::optional<signed_checkpoint> decision;
+    boost::optional<checkpoint_record> good_claim;
     if (m_pending_checkpoint && m_pending_checkpoint->hash == id)
       decision = m_pending_checkpoint;
     for (const checkpoint_record &claim : m_signed_checkpoints.get_claims())
     {
-      if (claim.body.hash != id)
+      if (claim.body.hash != id || disconnected)
         continue;
       const claim_state state = judge_claim(claim, alt_chain);
       if (state == claim_state::incomplete)
@@ -2182,14 +2185,17 @@ bool Blockchain::handle_alternative_block(const block& b, const crypto::hash& id
         if (!leads_to_checkpoint(claim.body, alt_chain))
           refuse_signed_checkpoint(claim.body);
         else if (!decision)
+        {
           decision = claim.body;
+          good_claim = claim;
+        }
       }
     }
 
     // Ombre: if they have, its branch counts even if it has less work
     if (decision)
     {
-      const checkpoint_state state = switch_to_signed_checkpoint(*decision);
+      const checkpoint_state state = switch_to_signed_checkpoint(*decision, good_claim.get_ptr());
       if (state == checkpoint_state::final)
       {
         bvc.m_added_to_main_chain = true;
@@ -4964,8 +4970,8 @@ checkpoint_state Blockchain::follow_signed_checkpoint(const signed_checkpoint& c
     block_verification_context bvc = {};
     if (!on_main_chain(checkpoint.height, checkpoint.hash) && m_db->get_alt_block(checkpoint.hash, NULL, NULL) &&
         build_alt_chain(checkpoint.hash, branch, timestamps, bvc) && judge_claim(claim, branch) == claim_state::good)
-      switch_to_signed_checkpoint(checkpoint);
-    settle_signed_checkpoints(); // this judges it on the main chain, and makes it complete
+      switch_to_signed_checkpoint(checkpoint, &claim);
+    settle_signed_checkpoints(); // if it has been on the main chain already, this judges it, and makes it complete
   }
   const bool may_follow = m_signed_checkpoints.may_follow(checkpoint);
 
@@ -5017,7 +5023,7 @@ bool Blockchain::leads_to_checkpoint(const signed_checkpoint& checkpoint, const 
     (!m_final_checkpoint || holds(m_final_checkpoint->height, m_final_checkpoint->hash));
 }
 //------------------------------------------------------------------
-checkpoint_state Blockchain::switch_to_signed_checkpoint(const signed_checkpoint& checkpoint)
+checkpoint_state Blockchain::switch_to_signed_checkpoint(const signed_checkpoint& checkpoint, const checkpoint_record* claim)
 {
   LOG_PRINT_L3("Blockchain::" << __func__);
   CRITICAL_REGION_LOCAL(m_blockchain_lock);
@@ -5036,6 +5042,13 @@ checkpoint_state Blockchain::switch_to_signed_checkpoint(const signed_checkpoint
   MGINFO_GREEN("###### REORGANIZE on height: " << branch.front().height << " of " << m_db->height() - 1 << ", signed checkpoint is found in alternative chain on height " << checkpoint.height);
   if (!switch_to_alternative_blockchain(branch, true))
     return checkpoint_state::pending;
+  if (claim)
+  {
+    // Now or never: a higher claim of the same signers may have come during the switch, and then this one is not in its place
+    // any more. Without a final checkpoint, the next block of the chain with more work would undo the switch.
+    m_signed_checkpoints.accept(*claim);
+    m_final_checkpoint = checkpoint;
+  }
 
   // The chain may go on from there, with blocks that are still alternative ones. Take the heaviest one of these chains. If it
   // holds an invalid block, the switch fails and removes this block, and the next best chain gets its turn.
@@ -5148,7 +5161,7 @@ Blockchain::claim_state Blockchain::judge_claim(const checkpoint_record& claim, 
   for (const block_extended_info &one : branch)
     chain.branch.push_back(&one.bl);
 
-  size_t good = 0;
+  std::map<uint8_t, checkpoint_signature> good;
   std::string lost;
   for (const auto &signature : claim.signatures)
   {
@@ -5161,13 +5174,13 @@ Blockchain::claim_state Blockchain::judge_claim(const checkpoint_record& claim, 
       return claim_state::incomplete;
     }
     if (state == signer_bonds::state::good)
-      ++good;
+      good.insert(signature);
     else
       lost += ". Signer " + std::to_string(signature.first) + ": " + to_string(state);
   }
-  if (good >= list->threshold)
+  if (list->is_enough(good))
     return claim_state::good;
-  MWARNING("Too few signatures count for block " << claim.body.hash << " at height " << claim.body.height << ": " << good << " of " << claim.signatures.size() << lost);
+  MWARNING("Too few signatures count for block " << claim.body.hash << " at height " << claim.body.height << ": " << good.size() << " of " << claim.signatures.size() << lost);
   m_signed_checkpoints.dismiss(claim);
   return claim_state::bad;
 }

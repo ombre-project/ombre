@@ -82,7 +82,7 @@ namespace checkpoint_signer
   };
 
   /**
-   * @brief what the contract holds, see contract.teal
+   * @brief what a contract holds, see contract.teal and contract-1.teal
    */
   struct contract_state
   {
@@ -118,15 +118,21 @@ namespace checkpoint_signer
     std::string blob;               //!< signed, ready to be sent
   };
 
+  // Each contract is for five signers, and three equal votes decide. In version 2 of the program, two of these must be from
+  // signers who are exempt from a bond, and nobody can cast the same vote twice.
   constexpr size_t CONTRACT_SIGNERS = 5;
   constexpr uint8_t CONTRACT_THRESHOLD = 3;
+  constexpr uint64_t FIRST_CONTRACT = 782320480;  //!< the one of testnet's first list, and the only one of version 1
 
   constexpr uint64_t MOST_FEE = 10000;         //!< a signer never pays more, whatever an API operator says
   constexpr uint64_t ROUNDS_BEFORE = 10;       //!< a node may lag behind, and must not take a transaction for a future one
   constexpr uint64_t ROUNDS_AFTER = 15;        //!< a vote that nobody has taken in after about 40 seconds is void
 
-  //! the bytes of contract.teal, and of the program that would run if somebody left the contract
-  const std::string &get_contract_program();
+  //! the version of the program that the contract with this ID must have
+  unsigned get_contract_version(uint64_t app_id);
+
+  //! the bytes of contract.teal, or of contract-1.teal; and of the program that would run if somebody left a contract
+  const std::string &get_contract_program(unsigned version);
   const std::string &get_clear_program();
 
   //! the hash of the first block of Algorand's MainNet or TestNet, whichever goes with the network; null for a private one
@@ -144,19 +150,19 @@ namespace checkpoint_signer
   transaction make_vote(const signer_key_pair &key, const transaction_params &params, uint64_t app_id, const crypto::hash &prev_hash, const block_ref &block);
 
   /**
-   * @brief the transaction that creates the contract
+   * @brief the transaction that creates a contract, of version 2
    *
    * @param start the block that it starts with
-   * @param signers all five of them
+   * @param list the five signers, and which of them have a bond; the rest of it does not matter
    */
-  transaction make_contract(const signer_key_pair &key, const transaction_params &params, const block_ref &start, const std::vector<cryptonote::signer_key> &signers);
+  transaction make_contract(const signer_key_pair &key, const transaction_params &params, const block_ref &start, const cryptonote::signer_list &list);
 
   // These read the answers of a node. They come from somebody else, so everything in them may be wrong.
 
   /**
    * @brief reads GET /v2/applications/{id}
    *
-   * @param list whose contract it must be: the same ID, program and signers
+   * @param list whose contract it must be: the same ID, the program that belongs to it, and the same signers
    * @param error gets the reason if it is not
    */
   bool read_contract(const std::string &json, const cryptonote::signer_list &list, contract_state &state, std::string &error);

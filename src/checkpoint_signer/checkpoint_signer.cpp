@@ -35,8 +35,6 @@
 #ifndef _WIN32
 #include <sys/stat.h>
 #endif
-#include <boost/algorithm/string/classification.hpp>
-#include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/format.hpp>
@@ -74,7 +72,9 @@ namespace
   const command_line::arg_descriptor<uint32_t> arg_test_turn = {"test-turn", "With --regtest: how many milliseconds a signer's turn takes", 10000};
   const command_line::arg_descriptor<std::string> arg_test_reorg_limit = {"test-reorg-limit", "With --regtest: blocks:seconds, as for ombred", ""};
   const command_line::arg_descriptor<std::string> arg_confirm_block = {"confirm-block", "After a long pause: a block of the chain that the signers are to go on with, as height:hash", ""};
-  const command_line::arg_descriptor<std::string> arg_signers = {"signers", "For create-contract: the public keys of the five signers, with commas between them", ""};
+  const command_line::arg_descriptor<std::string> arg_signers = {"signers", "For create-contract: the public keys of the five signers, with commas between them. With --bond, a signer is KEY/exempt or KEY/ADDRESS/PROOF, "
+      "as in the signer list", ""};
+  const command_line::arg_descriptor<std::string> arg_bond = {"bond", "For create-contract, if some signers are from outside: how much each of these holds, in OMB", ""};
   const command_line::arg_descriptor<uint64_t> arg_start_height = {"start-height", "For create-contract: the block that the contract starts with. Without it: ombred's last final checkpoint, or the first block if there is none", 0, true};
   const command_line::arg_descriptor<std::string> arg_log_file = {"log-file", "Write the log to this file, too", ""};
   const command_line::arg_descriptor<std::string> arg_log_level = {"log-level", "0-4 or categories", ""};
@@ -299,20 +299,16 @@ namespace
 
   int create_contract(const po::variables_map &vm, settings &all)
   {
+    // the signer list as the release will have it, but for the ID of the contract
+    const std::string signers = command_line::get_arg(vm, arg_signers), bond = command_line::get_arg(vm, arg_bond);
+    const int number = all.lists.empty() ? 1 : all.lists.back().number + 1;
+    const auto get_line = [&](const std::string &first_height, uint64_t app_id) {
+      return std::to_string(number) + ":" + first_height + ":" + std::to_string(app_id) + ":" + std::to_string(CONTRACT_THRESHOLD) + ":" + (bond.empty() ? "" : bond + ":") + signers;
+    };
     cryptonote::signer_list list = AUTO_VAL_INIT(list);
-    list.number = all.lists.empty() ? 1 : all.lists.back().number + 1;
-    list.threshold = CONTRACT_THRESHOLD;
-    std::vector<std::string> keys;
-    const std::string signers = command_line::get_arg(vm, arg_signers);
-    boost::split(keys, signers, boost::is_any_of(","));
-    for (const std::string &key : keys)
-    {
-      list.keys.emplace_back();
-      if (!epee::string_tools::hex_to_pod(key, list.keys.back()))
-        return fail("--signers needs five public keys with commas between them, as new-key shows them");
-    }
-    if (list.keys.size() != CONTRACT_SIGNERS || !cryptonote::signed_checkpoints().init(all.nettype, {list}))
-      return fail("--signers needs five different public keys, as new-key shows them");
+    if (!cryptonote::signer_list::from_string(get_line("0", 0), list) || list.keys.size() != CONTRACT_SIGNERS || !cryptonote::signed_checkpoints().init(all.nettype, {list}))
+      return fail(bond.empty() ? "--signers needs five different public keys with commas between them, as new-key shows them. If some signers are from outside, it takes --bond, too." :
+          "--signers needs five different signers with commas between them, each one as KEY/exempt or KEY/ADDRESS/PROOF. At least three must be exempt, and --bond is a sum in OMB.");
 
     node::info info;
     if (!all.daemon->get_info(info))
@@ -328,7 +324,7 @@ namespace
     transaction_params params;
     if (!all.contracts->get_params(params))
       return fail("two of the three Algorand APIs must work, and belong to the same network");
-    const transaction tx = make_contract(all.key, params, start, list.keys);
+    const transaction tx = make_contract(all.key, params, start, list);
     std::cout << "Creating the contract on " << params.genesis_id << ". It starts with block " << epee::string_tools::pod_to_hex(start.hash) << " at height " << start.height << "." << std::endl;
     std::string error;
     if (!all.contracts->send(tx, error))
@@ -346,7 +342,7 @@ namespace
       return fail("the contract is not there after a minute. Look for the transaction before you try again.");
 
     std::cout << "The contract has the app ID " << list.app_id << "." << std::endl;
-    std::cout << "Signer list " << std::to_string(list.number) << ": " << std::to_string(list.number) << ":" << (all.lists.empty() ? "0" : "FIRST_HEIGHT") << ":" << list.app_id << ":" << std::to_string(list.threshold) << ":" << signers << std::endl;
+    std::cout << "Signer list " << number << ": " << get_line(all.lists.empty() ? "0" : "FIRST_HEIGHT", list.app_id) << std::endl;
     return 0;
   }
 
@@ -419,10 +415,11 @@ namespace
     contract_state state;
     if (!all.contracts->read(*list, state))
       return 1;
-    std::cout << "Contract " << list->app_id << ": last decision at height " << state.latest.height << ", block " << epee::string_tools::pod_to_hex(state.latest.hash) << std::endl;
+    std::cout << "Contract " << list->app_id << ": last decision at height " << state.latest.height << ", block " << epee::string_tools::pod_to_hex(state.latest.hash) <<
+        ", program version " << get_contract_version(list->app_id) << std::endl;
     for (size_t i = 0; i < state.votes.size(); ++i)
     {
-      std::cout << "  signer " << i << ", " << get_address(list->keys[i]) << ": ";
+      std::cout << "  signer " << i << ", " << get_address(list->keys[i]) << (list->bonds.count(i) ? ", with a bond: " : ": ");
       if (state.votes[i].height)
         std::cout << "votes for block " << epee::string_tools::pod_to_hex(state.votes[i].hash) << " at height " << state.votes[i].height << std::endl;
       else
@@ -506,6 +503,7 @@ int main(int argc, char *argv[])
   command_line::add_arg(desc_settings, arg_test_reorg_limit);
   command_line::add_arg(desc_settings, arg_confirm_block);
   command_line::add_arg(desc_settings, arg_signers);
+  command_line::add_arg(desc_settings, arg_bond);
   command_line::add_arg(desc_settings, arg_start_height);
   command_line::add_arg(desc_settings, arg_log_file);
   command_line::add_arg(desc_settings, arg_log_level);

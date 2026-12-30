@@ -49,8 +49,10 @@ namespace
 
   static_assert(crypto_sign_SECRETKEYBYTES == 64 && crypto_sign_SEEDBYTES == checkpoint_signer::signer_key_pair::SEED_SIZE, "unexpected sizes");
 
+  static_assert(cryptonote::signer_list::LEAST_EXEMPT == 2, "contract.teal asks for two");
+
+  constexpr size_t KEY_SIZE = sizeof(cryptonote::signer_key);
   constexpr size_t BLOCK_SIZE = 8 + sizeof(crypto::hash);                             // height and hash
-  constexpr size_t SIGNER_SIZE = sizeof(cryptonote::signer_key) + BLOCK_SIZE;         // key and vote
 
   std::string from_hex(const char *text)
   {
@@ -291,10 +293,15 @@ namespace checkpoint_signer
     return signature;
   }
   //---------------------------------------------------------------------------
-  const std::string &get_contract_program()
+  unsigned get_contract_version(uint64_t app_id)
   {
-    static const std::string program = from_hex(CONTRACT_PROGRAM);
-    return program;
+    return app_id == FIRST_CONTRACT ? 1 : 2;
+  }
+  //---------------------------------------------------------------------------
+  const std::string &get_contract_program(unsigned version)
+  {
+    static const std::string first = from_hex(FIRST_CONTRACT_PROGRAM), second = from_hex(CONTRACT_PROGRAM);
+    return version == 1 ? first : second;
   }
   //---------------------------------------------------------------------------
   const std::string &get_clear_program()
@@ -329,18 +336,23 @@ namespace checkpoint_signer
     return finish(key, params, values, 350);
   }
   //---------------------------------------------------------------------------
-  transaction make_contract(const signer_key_pair &key, const transaction_params &params, const block_ref &start, const std::vector<cryptonote::signer_key> &signers)
+  transaction make_contract(const signer_key_pair &key, const transaction_params &params, const block_ref &start, const cryptonote::signer_list &list)
   {
-    static const std::string method = get_method("create(uint64,byte[32],address[5])void");
-    if (signers.size() != CONTRACT_SIGNERS)
+    static const std::string method = get_method("create(uint64,byte[32],address[5],bool[5])void");
+    if (list.keys.size() != CONTRACT_SIGNERS)
       throw std::runtime_error("the contract is for five signers");
     std::string keys;
-    for (const cryptonote::signer_key &signer : signers)
-      keys += to_string(signer);
+    uint8_t exempt = 0; // the highest bit is for signer 0
+    for (size_t i = 0; i < list.keys.size(); ++i)
+    {
+      keys += to_string(list.keys[i]);
+      if (list.bonds.count(i) == 0)
+        exempt |= 0x80 >> i;
+    }
 
     fields values;
-    values["apaa"] = pack_list({method, big_endian(start.height), to_string(start.hash), keys});
-    values["apap"] = pack_bytes(get_contract_program());
+    values["apaa"] = pack_list({method, big_endian(start.height), to_string(start.hash), keys, std::string(1, static_cast<char>(exempt))});
+    values["apap"] = pack_bytes(get_contract_program(2));
     values["apsu"] = pack_bytes(get_clear_program());
     values["apgs"] = pack({{"nbs", pack(CONTRACT_BYTE_SLICES)}});
     return finish(key, params, values, 1000);
@@ -361,8 +373,9 @@ namespace checkpoint_signer
       error = "signer list " + std::to_string(list.number) + " is not for three of five signers, as the contract is";
       return false;
     }
+    const unsigned version = get_contract_version(app_id);
     std::string approval, clear;
-    if (!get_bytes(*params, "approval-program", approval) || approval != get_contract_program() ||
+    if (!get_bytes(*params, "approval-program", approval) || approval != get_contract_program(version) ||
         !get_bytes(*params, "clear-state-program", clear) || clear != get_clear_program())
     {
       error = "contract " + std::to_string(app_id) + " has another program";
@@ -386,17 +399,25 @@ namespace checkpoint_signer
     if (latest.size() != 2 * BLOCK_SIZE)
       return false;
     contract_state found{get_block(latest, 0), get_block(latest, BLOCK_SIZE), {}};
+    const size_t vote_at = KEY_SIZE + (version == 1 ? 0 : 1); // since version 2, a byte before it says whether he is exempt
     for (size_t i = 0; i < CONTRACT_SIGNERS; ++i)
     {
       const std::string signer = values[std::to_string(i)];
-      if (signer.size() != SIGNER_SIZE)
+      if (signer.size() != vote_at + BLOCK_SIZE)
         return false;
-      if (signer.compare(0, sizeof(cryptonote::signer_key), to_string(list.keys[i])) != 0)
+      if (signer.compare(0, KEY_SIZE, to_string(list.keys[i])) != 0)
       {
         error = "contract " + std::to_string(app_id) + " has another signer " + std::to_string(i);
         return false;
       }
-      found.votes.push_back(get_block(signer, sizeof(cryptonote::signer_key)));
+      const bool exempt = list.bonds.count(i) == 0;
+      if (version != 1 && signer[KEY_SIZE] != (exempt ? 1 : 0))
+      {
+        error = "for contract " + std::to_string(app_id) + ", signer " + std::to_string(i) + (exempt ? " has a bond" : " is exempt from a bond") + ", but not in signer list " +
+            std::to_string(list.number);
+        return false;
+      }
+      found.votes.push_back(get_block(signer, vote_at));
     }
     state = found;
     error.clear();

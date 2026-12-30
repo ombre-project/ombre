@@ -71,6 +71,7 @@ namespace cryptonote
   struct signer_list
   {
     static constexpr size_t MOST_WITH_BONDS = 8; //!< so that a set of signers fits into a byte
+    static constexpr size_t LEAST_EXEMPT = 2;    //!< with bonds, of those who make a checkpoint complete
 
     uint8_t number;
     uint64_t first_height;
@@ -89,6 +90,17 @@ namespace cryptonote
      * @return false if the text is not such a list
      */
     static bool from_string(const std::string &text, signer_list &list);
+
+    //! how many of these signatures are from exempt signers
+    size_t count_exempt(const std::map<uint8_t, checkpoint_signature> &signatures) const;
+
+    /**
+     * @brief whether these signatures make a checkpoint complete, if all of them count
+     *
+     * With bonds, the threshold is not enough: two must be from exempt signers. Otherwise two signers from outside and one
+     * stolen key could sign what they want. The contract asks the same of the votes, so this never stops what it has decided.
+     */
+    bool is_enough(const std::map<uint8_t, checkpoint_signature> &signatures) const;
   };
 
   /**
@@ -146,7 +158,8 @@ namespace cryptonote
    * be taken while the blockchain is locked.
    *
    * With bonds, enough signatures are only a claim, unless enough of them are from exempt signers: whether the others
-   * still hold their bonds depends on the chain. Blockchain looks at the claims, and calls accept() or dismiss().
+   * still hold their bonds depends on the chain. Blockchain looks at the claims, and calls accept() or dismiss(). Other
+   * threads take in records meanwhile, so the claims that it looks at may have been replaced when it calls.
    */
   class signed_checkpoints
   {
@@ -155,10 +168,10 @@ namespace cryptonote
 
     // Within any minute. An honest signer signs at most every ten seconds, when blocks come very fast. In simulations of
     // 2,000 networks with stolen keys, no honest node sent another one more than 27 records within a minute. With bonds it can be
-    // 15 more: four stolen keys make five sets of signers.
+    // 15 more: four stolen keys make three sets of signers, and complete checkpoints get more signatures.
     static constexpr size_t MOST_PER_PEER = 60;     //!< records that one peer may send
     static constexpr size_t MOST_PER_SIGNER = 6;    //!< new checkpoints of one signer that count
-    static constexpr size_t MOST_RELAYED = 6;       //!< complete checkpoints that are passed on at once
+    static constexpr size_t MOST_RELAYED = 6;       //!< complete checkpoints that are passed on at once; as many times, more signatures for them are
     static constexpr size_t MOST_CLAIMS_RELAYED = 3; //!< claims of one set of signers that are
 
     enum class verdict
@@ -243,6 +256,8 @@ namespace cryptonote
 
     /**
      * @brief makes a claim a complete checkpoint, because its block is on the main chain and enough of its signatures count
+     *
+     * @param claim one from get_claims(); the same signers may have replaced it meanwhile
      */
     void accept(const checkpoint_record &claim);
 
@@ -312,6 +327,7 @@ namespace cryptonote
     const signer_list *get_list(uint64_t height) const;
     const signer_list *get_list(const signed_checkpoint &checkpoint) const;
     std::map<uint8_t, checkpoint_signature> get_known(const signed_checkpoint &checkpoint) const;
+    outcome add_more(checkpoint_record &last, const checkpoint_record &record, const signer_list &list, clock::time_point now);
     void complete(const checkpoint_record &record);
     void store();
 
@@ -324,6 +340,7 @@ namespace cryptonote
     std::map<std::pair<uint8_t, uint8_t>, claim> m_claims;         //!< the highest one of each set of signers, by number of the list and set
     std::set<std::pair<uint8_t, uint8_t>> m_out;                   //!< numbers of lists and signers whose signatures are ignored
     std::vector<clock::time_point> m_relayed;                      //!< when complete ones were passed on
+    std::vector<clock::time_point> m_more_relayed;                 //!< when more signatures for the last one were
     std::map<std::pair<uint8_t, uint8_t>, std::vector<clock::time_point>> m_claims_relayed; //!< when claims were, by number of the list and set
     std::vector<clock::time_point> m_repeated;                     //!< when the own signer's signature was passed on again
     std::string m_path;

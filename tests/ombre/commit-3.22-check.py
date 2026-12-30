@@ -49,7 +49,7 @@ CORE_FILES = CLASS, CHAIN, "tests/core_tests/signed_checkpoints.cpp"
 CHANGES = {
     CLASS: (
         "  std::vector<signer_list> signed_checkpoints::get_lists(network_type nettype)\n",
-        "    if (body.height <= m_seen)\n",
+        "    if (body.height <= m_seen && !more)\n",
         "      if (!is_valid(signature.second, message, list->keys[signature.first]))\n",
     ),
     CHAIN: (

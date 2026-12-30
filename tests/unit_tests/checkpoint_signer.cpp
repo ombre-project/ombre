@@ -74,9 +74,9 @@ namespace
   }
 
   //! signers 3 and 4 are from outside
-  signer_list make_list_with_bonds()
+  signer_list make_list_with_bonds(uint64_t app_id = 9386)
   {
-    signer_list list = make_list();
+    signer_list list = make_list(1, 0, app_id);
     list.bond = COIN;
     list.bonds[3] = list.bonds[4] = {"address", "proof"};
     return list;
@@ -103,9 +103,24 @@ namespace
     return text.replace(at, from.size(), to);
   }
 
-  // Answers of algod 5.1.2. The contract started with block 33... Signers 0, 1 and 2 have decided on block aa... at height 5.
-  // Since then signer 1 has voted for bb... at height 10, and signer 3 for cc...
-  const std::string CONTRACT = R"({"id":5966,"params":{"approval-program":"CjEZFEQxG4EEEkQxGEEA0TYaAIAEY1rt5hJENhoBFYEgEkQ2GgIVgQgSRDYaAxWB)"
+  // Answers of algod 5.1. The contract started with block 33... Signers 3, 4, 0 and 1 have voted for block aa... at height 5, and
+  // the last one of these votes has decided. Since then signer 1 has voted for bb... at height 10, and signer 3 for cc...
+  // Signers 3 and 4 have a bond.
+  const std::string CONTRACT = R"({"id":9386,"params":{"approval-program":"CjEZFEQxGEEA/DEbgQQSRDYaAIAEY1rt5hJENhoBFYEgEkQ2GgIVgQgSRDYaAxWBIBJEgAZsYXRlc3RkNQA0AFcIIDYaARJ)"
+    R"(ENhoCFzQAgQBbDUQ2GgI2GgNQNQGBADUCgQA1A4EwNQSBADUFNAQWVwcBSWRJVwAgMQASQQAUSVchKDQBE0RXACE0AVBKZ4EBNQNJVyEoNAESQQARNAKBAQg1AklXIAEXNAUINQV)"
+    R"(ISDQEgQEISTUEgTUMQP+vNANENAKBAwxAADs0BYECDEAAM4AGbGF0ZXN0NAE0AFcAKFBngTA1BDQEFlcHAUlkVwAhgSivUGc0BIEBCEk1BIE1DED/4oEBQzEbgQUSRDYaAIAE85F)"
+    R"(BjBJENhoBFYEIEkQ2GgIVgSASRDYaAxWBoAESRDYaBBWBARJEgAZsYXRlc3Q2GgE2GgJQgSivUGeBMDUENAQWVwcBNhoDNASBMAmBIAuBIFg2GgQ0BIEwCVMWVwcBUIEor1BnNAS)"
+    R"(BAQhJNQSBNQxA/8uBAUM=","clear-state-program":"CoEBQw==","creator":"RKDV77Y6WOCFCV32ZVNP5ZAFIVSWRXL4RHQJBBR2AVL3Y6XUT4LXWRUCCA","global-s)"
+    R"(tate":[{"key":"MA==","value":{"bytes":"iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1wBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","type":1,"uint":0}},)"
+    R"({"key":"MQ==","value":{"bytes":"gTl3Dqh9F19Wo1Rmw0x+zMuNipG07jeiXfYPW4/Js5QBAAAAAAAAAAq7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7uw==","type":1,"uint":0}},)"
+    R"({"key":"Mg==","value":{"bytes":"7UkoxijRwsbq6QM4kFmVYSlZJzpcY/k2NsFGFKyHN9EBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","type":1,"uint":0}},)"
+    R"({"key":"Mw==","value":{"bytes":"ypOsFwUYcHHWe4PH/w7+gQjo7EUwV113JoeTM9vavnwAAAAAAAAAAArMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzA==","type":1,"uint":0}},)"
+    R"({"key":"NA==","value":{"bytes":"bnoc3Smwt4/ROvTFWY/v9O8qlxZuPKby5Pv8zYBQW/EAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","type":1,"uint":0}},)"
+    R"({"key":"bGF0ZXN0","value":{"bytes":"AAAAAAAAAAWqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqgAAAAAAAAAAMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMz)"
+    R"(MzMzMzM=","type":1,"uint":0}}],"global-state-schema":{"num-byte-slice":6,"num-uint":0},"local-state-schema":{"num-byte-slice":0,"num-uin)"
+    R"(t":0}}})";
+  // The same with version 1, where three votes were enough. Its ID here is that of testnet's contract.
+  const std::string FIRST = R"({"id":782320480,"params":{"approval-program":"CjEZFEQxG4EEEkQxGEEA0TYaAIAEY1rt5hJENhoBFYEgEkQ2GgIVgQgSRDYaAxWB)"
     R"(IBJEgAZsYXRlc3RkNQA0AFcIIDYaARJENhoCFzQAgQBbDUQ2GgI2GgNQNQGBADUCgQA1A4EwNQQ0BBZXBwFJZElXACAxABJBAAxXACA0AVBKZ4EBNQNXICg0ARI0)"
     R"(Agg1Akg0BIEBCEk1BIE1DED/yDQDRDQCgQMMQAAzgAZsYXRlc3Q0ATQAVwAoUGeBMDUENAQWVwcBSWRXACCBKK9QZzQEgQEISTUEgTUMQP/igQFDNhoAgAS9pWTz)"
     R"(EkQ2GgEVgQgSRDYaAhWBIBJENhoDFYGgARJEgAZsYXRlc3Q2GgE2GgJQgSivUGeBMDUENAQWVwcBNhoDNASBMAmBIAuBIFiBKK9QZzQEgQEISTUEgTUMQP/ZgQFD)"
@@ -146,6 +161,20 @@ TEST(checkpoint_signer, keys_and_addresses)
     EXPECT_FALSE(signer_key_pair::from_seed(std::string(text), again)) << text;
 }
 
+TEST(checkpoint_signer, versions_of_the_contract)
+{
+  EXPECT_EQ(get_contract_version(FIRST_CONTRACT), 1u);
+  EXPECT_EQ(get_contract_version(FIRST_CONTRACT + 1), 2u);
+  EXPECT_EQ(get_contract_version(1), 2u);
+  EXPECT_EQ(get_contract_program(1).size(), 327u);
+  EXPECT_EQ(get_contract_program(2).size(), 392u);
+  EXPECT_EQ(to_hex(get_clear_program()), "0a810143"); // version 10; pushint 1; return
+  // testnet's first list has the first contract, and no other list may have one of version 1
+  for (const cryptonote::network_type nettype : {cryptonote::MAINNET, cryptonote::TESTNET, cryptonote::STAGENET})
+    for (const signer_list &list : cryptonote::signed_checkpoints::get_lists(nettype))
+      EXPECT_EQ(get_contract_version(list.app_id), nettype == cryptonote::TESTNET && list.number == 1 ? 1u : 2u);
+}
+
 // The expected bytes and IDs in these two tests come from Algorand's SDK for Python, version 2.12.0
 TEST(checkpoint_signer, votes_are_transactions_of_algorand)
 {
@@ -178,12 +207,16 @@ TEST(checkpoint_signer, votes_are_transactions_of_algorand)
 
 TEST(checkpoint_signer, the_contract_is_a_transaction_of_algorand)
 {
-  const transaction creation = make_contract(make_key(0), make_params(100), {0, make_hash(0x33)}, make_list().keys);
-  EXPECT_EQ(creation.id, "SCMZMAHWRFPE2P7YEBKTW3LSUZT5F4BOTLE5M4FHYHTEN5WSJYRQ");
-  EXPECT_EQ(creation.blob.size(), 768u);
-  EXPECT_EQ(get_contract_program().size(), 327u);
-  EXPECT_EQ(to_hex(get_clear_program()), "0a810143"); // version 10; pushint 1; return
-  EXPECT_THROW(make_contract(make_key(0), make_params(), {0, make_hash(0x33)}, {make_key(0).get_public()}), std::runtime_error);
+  const transaction creation = make_contract(make_key(0), make_params(100), {0, make_hash(0x33)}, make_list());
+  EXPECT_EQ(creation.id, "LGNV2ATCNXFPDTCEWIUHOUVT4DMUJJP6VOJKKGESDJHK2436IG6Q");
+  EXPECT_EQ(creation.blob.size(), 836u);
+  // it depends on who is exempt, and on nothing else in the list
+  const transaction with_bonds = make_contract(make_key(0), make_params(100), {0, make_hash(0x33)}, make_list_with_bonds());
+  EXPECT_EQ(with_bonds.id, "5MPJ6LSGSHWCS64VQOW3DFGGOBCYWJPDOVM6MBQE34XHE34BD2XQ");
+  signer_list list = make_list(7, 100, 0);
+  EXPECT_EQ(make_contract(make_key(0), make_params(100), {0, make_hash(0x33)}, list).id, creation.id);
+  list.keys.pop_back();
+  EXPECT_THROW(make_contract(make_key(0), make_params(), {0, make_hash(0x33)}, list), std::runtime_error);
 }
 
 TEST(checkpoint_signer, fees)
@@ -209,52 +242,69 @@ TEST(checkpoint_signer, reads_the_contract)
 {
   contract_state state;
   std::string error;
-  ASSERT_TRUE(read_contract(CONTRACT, make_list(), state, error)) << error;
-  EXPECT_TRUE(state.has_decision());
-  EXPECT_TRUE(state.latest == (block_ref{5, make_hash(0xaa)}));
-  EXPECT_TRUE(state.before == (block_ref{0, make_hash(0x33)}));
-  ASSERT_EQ(state.votes.size(), 5u);
-  EXPECT_TRUE(state.votes[1] == (block_ref{10, make_hash(0xbb)}));
-  EXPECT_TRUE(state.votes[3] == (block_ref{10, make_hash(0xcc)}));
-  for (const size_t i : {0, 2, 4})
-    EXPECT_EQ(state.votes[i].height, 0u);
+  for (const bool first : {true, false})
+  {
+    state = {};
+    ASSERT_TRUE(read_contract(first ? FIRST : CONTRACT, first ? make_list(1, 0, FIRST_CONTRACT) : make_list_with_bonds(), state, error)) << error;
+    EXPECT_TRUE(state.has_decision());
+    EXPECT_TRUE(state.latest == (block_ref{5, make_hash(0xaa)}));
+    EXPECT_TRUE(state.before == (block_ref{0, make_hash(0x33)}));
+    ASSERT_EQ(state.votes.size(), 5u);
+    EXPECT_TRUE(state.votes[1] == (block_ref{10, make_hash(0xbb)}));
+    EXPECT_TRUE(state.votes[3] == (block_ref{10, make_hash(0xcc)}));
+    for (const size_t i : {0, 2, 4})
+      EXPECT_EQ(state.votes[i].height, 0u);
+  }
 
   // a contract without a decision: the one before is zero
   const std::string start = replace(CONTRACT, "AAAAAAAAAAWqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqgAAAAAAAAAAMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM=",
       "AAAAAAAAAAWqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
-  ASSERT_TRUE(read_contract(start, make_list(), state, error)) << error;
+  ASSERT_TRUE(read_contract(start, make_list_with_bonds(), state, error)) << error;
   EXPECT_FALSE(state.has_decision());
 
   // everything that an operator may get wrong, or do on purpose
-  signer_list other_signer = make_list(), other_threshold = make_list(), four = make_list();
+  const signer_list list = make_list_with_bonds(), without_bonds = make_list(1, 0, 9386), first = make_list(1, 0, FIRST_CONTRACT);
+  signer_list other_signer = list, other_threshold = list, four = list, one_bond = list;
   std::swap(other_signer.keys[2], other_signer.keys[3]);
   other_threshold.threshold = 2;
   four.keys.pop_back();
-  std::string deep = R"({"id":5966,"params":)";
+  one_bond.bonds.erase(4);
+  std::string deep = R"({"id":9386,"params":)";
   for (int i = 0; i < 400000; ++i)
     deep += '[';
   const struct { std::string json; signer_list list; const char *error; } cases[] = {
-    {CONTRACT, make_list(1, 0, 5967), "not contract"},
-    {replace(CONTRACT, "5966", "\"5966\""), make_list(), "not contract"},
-    {replace(CONTRACT, "5966", "-1"), make_list(), "not contract"},
-    {replace(CONTRACT, "CjEZ", "CjEa"), make_list(), "another program"},
-    {replace(CONTRACT, "CoEBQw==", "CoEAQw=="), make_list(), "another program"},
-    {replace(CONTRACT, "approval-program", "approval"), make_list(), "another program"},
+    {CONTRACT, make_list_with_bonds(9387), "not contract"},
+    {replace(CONTRACT, "9386", "\"9386\""), list, "not contract"},
+    {replace(CONTRACT, "9386", "-1"), list, "not contract"},
+    {replace(CONTRACT, "CjEZ", "CjEa"), list, "another program"},
+    {replace(CONTRACT, "CoEBQw==", "CoEAQw=="), list, "another program"},
+    {replace(CONTRACT, "approval-program", "approval"), list, "another program"},
     {CONTRACT, other_signer, "another signer 2"},
     {CONTRACT, other_threshold, "three of five"},
     {CONTRACT, four, "three of five"},
-    {replace(CONTRACT, "MA==", "MB=="), make_list(), "damaged"},
-    {replace(CONTRACT, "bGF0ZXN0", "bGF0ZXN1"), make_list(), "damaged"},
-    {replace(CONTRACT, "MzMzMzM=", "MzMz"), make_list(), "damaged"},
-    {replace(CONTRACT, "\"global-state\":[", "\"global-state\":{\"a\":["), make_list(), "not contract"},
-    {replace(CONTRACT, "global-state", "local-state"), make_list(), "damaged"},
-    {CONTRACT.substr(0, CONTRACT.size() - 1), make_list(), "not contract"},
-    {CONTRACT + "x", make_list(), "not contract"},
-    {deep, make_list(), "not contract"},
-    {"", make_list(), "not contract"},
-    {"[]", make_list(), "not contract"},
-    {"<html>busy</html>", make_list(), "not contract"},
-    {R"({"id":5966,"params":[]})", make_list(), "another program"},
+    {replace(CONTRACT, "MA==", "MB=="), list, "damaged"},
+    {replace(CONTRACT, "\"bGF0ZXN0\"", "\"bGF0ZXN1\""), list, "damaged"},
+    {replace(CONTRACT, "MzMzMzM=", "MzMz"), list, "damaged"},
+    {replace(CONTRACT, "\"global-state\":[", "\"global-state\":{\"a\":["), list, "not contract"},
+    {replace(CONTRACT, "global-state", "local-state"), list, "damaged"},
+    {CONTRACT.substr(0, CONTRACT.size() - 1), list, "not contract"},
+    {CONTRACT + "x", list, "not contract"},
+    {deep, list, "not contract"},
+    {"", list, "not contract"},
+    {"[]", list, "not contract"},
+    {"<html>busy</html>", list, "not contract"},
+    {R"({"id":9386,"params":[]})", list, "another program"},
+    // the contract must agree with the list on who is exempt
+    {CONTRACT, without_bonds, "for contract 9386, signer 3 has a bond, but not in signer list 1"},
+    {CONTRACT, one_bond, "for contract 9386, signer 4 has a bond, but not in signer list 1"},
+    {replace(CONTRACT, "zYBQW/EA", "zYBQW/EB"), list, "for contract 9386, signer 4 is exempt from a bond, but not in signer list 1"},
+    {replace(CONTRACT, "zYBQW/EA", "zYBQW/EC"), one_bond, "signer 4 has a bond"},
+    // testnet's contract is of version 1, and no other one may be
+    {FIRST, without_bonds, "not contract"},
+    {replace(FIRST, "782320480", "9386"), without_bonds, "contract 9386 has another program"},
+    {replace(CONTRACT, "9386", "782320480"), first, "contract 782320480 has another program"},
+    {replace(FIRST, "AbQPb1wAAAAA", "AbQPb1wAAAAAAAAA"), first, "damaged"},
+    {replace(FIRST, "bGF0ZXN0", "bGF0ZXN1"), first, "damaged"},
   };
   const contract_state before = state;
   for (const auto &c : cases)
@@ -482,15 +532,39 @@ namespace
       block_ref block;
     };
     std::map<uint64_t, contract_state> contracts;
+    std::map<uint64_t, signer_list> lists;
     std::vector<sent> on_their_way;
     std::map<size_t, int> votes;       // that were taken in, by signer
     std::vector<uint64_t> decisions;
     int refused = 0;
     bool loses_votes = false;
 
-    void create(uint64_t app_id, const block_ref &start)
+    void create(const signer_list &list, const block_ref &start)
     {
-      contracts[app_id] = {start, {0, crypto::null_hash}, std::vector<block_ref>(5, {0, crypto::null_hash})};
+      contracts[list.app_id] = {start, {0, crypto::null_hash}, std::vector<block_ref>(5, {0, crypto::null_hash})};
+      lists[list.app_id] = list;
+    }
+
+    bool takes(const sent &vote) const
+    {
+      const contract_state &state = contracts.at(vote.app_id);
+      const bool same = state.votes[vote.number] == vote.block;
+      return vote.prev_hash == state.latest.hash && vote.block.height > state.latest.height && (!same || get_contract_version(vote.app_id) == 1);
+    }
+
+    bool decides(const sent &vote) const
+    {
+      const signer_list &list = lists.at(vote.app_id);
+      const std::vector<block_ref> &all = contracts.at(vote.app_id).votes;
+      size_t equal = 0, exempt = 0;
+      for (size_t i = 0; i < all.size(); ++i)
+      {
+        if (all[i] != vote.block)
+          continue;
+        ++equal;
+        exempt += list.bonds.count(i) == 0;
+      }
+      return equal >= 3 && (exempt >= 2 || get_contract_version(vote.app_id) == 1);
     }
 
     void go_on(clock::time_point now)
@@ -499,15 +573,15 @@ namespace
       {
         if (vote.due > now)
           continue;
-        contract_state &state = contracts.at(vote.app_id);
-        if (vote.prev_hash != state.latest.hash || vote.block.height <= state.latest.height)
+        if (!takes(vote))
         {
           ++refused;
           continue;
         }
+        contract_state &state = contracts.at(vote.app_id);
         ++votes[vote.number];
         state.votes[vote.number] = vote.block;
-        if (std::count(state.votes.begin(), state.votes.end(), vote.block) < 3)
+        if (!decides(vote))
           continue;
         decisions.push_back(vote.block.height);
         state.before = state.latest;
@@ -576,7 +650,9 @@ namespace
           m_signed.push_back(record.body);
         }
         signatures = signers.size();
-        const bool complete = std::count_if(signers.begin(), signers.end(), [this](size_t signer) { return m_shared->spent.count(signer) == 0; }) >= 3;
+        const auto counts = [this](size_t signer) { return m_shared->spent.count(signer) == 0; };
+        const auto is_exempt = [](size_t signer) { return signer < 3; };
+        const bool complete = std::count_if(signers.begin(), signers.end(), counts) >= 3 && std::count_if(signers.begin(), signers.end(), is_exempt) >= 2;
         state = complete ? checkpoint_state::final : there && !holds(record.body.prev_height, record.body.prev_hash) ? checkpoint_state::refused : checkpoint_state::pending;
         if (complete)
         {
@@ -628,8 +704,14 @@ namespace
       m_last_vote = block;
       if (m_takes_no_vote)
         return false;
+      const ledger::sent vote{m_now + 4 * SECOND, list.app_id, m_number, prev_hash, block};
+      if (!m_ledger.takes(vote)) // a node of Algorand tries it before it passes it on
+      {
+        ++m_ledger.refused;
+        return false;
+      }
       if (!m_ledger.loses_votes)
-        m_ledger.on_their_way.push_back({m_now + 4 * SECOND, list.app_id, m_number, prev_hash, block});
+        m_ledger.on_their_way.push_back(vote);
       id = "test";
       return true;
     }
@@ -680,7 +762,7 @@ namespace
     explicit network(size_t signers = 5, const std::vector<signer_list> &lists = {make_list()})
     {
       for (const signer_list &list : lists)
-        algorand.create(list.app_id, {0, make_hash(0x33)});
+        algorand.create(list, {0, make_hash(0x33)});
       for (size_t i = 0; i < signers; ++i)
         members.emplace_back(new member(algorand, i, lists, lists.back().bonds.empty() ? NULL : &shared));
     }
@@ -707,30 +789,55 @@ namespace
 
 TEST(checkpoint_signer, three_votes_settle_a_height)
 {
-  network net;
-  for (int block = 1; block <= 110; ++block)
+  // with both versions of the contract
+  for (const uint64_t app_id : {uint64_t(5966), FIRST_CONTRACT})
   {
-    net.mine(1);
-    net.wait(60);
-  }
-  // heights 5 to 105, and three votes for each; everybody votes equally often
-  ASSERT_EQ(net.algorand.decisions.size(), 21u);
-  for (size_t i = 0; i < 21; ++i)
-    EXPECT_EQ(net.algorand.decisions[i], 5 * (i + 1));
-  EXPECT_EQ(net.algorand.count_votes(), 63);
-  EXPECT_EQ(net.algorand.refused, 0);
-  for (const auto &one : net.members)
-  {
-    EXPECT_GE(one->m_votes, 12);
-    EXPECT_LE(one->m_votes, 13);
-    ASSERT_EQ(one->m_signed.size(), 21u); // each height once
-    for (size_t i = 0; i < 21; ++i)
+    network net(5, {make_list(1, 0, app_id)});
+    for (int block = 1; block <= 110; ++block)
     {
-      EXPECT_TRUE(one->m_signed[i] == (signed_checkpoint{1, cryptonote::TESTNET, 5 * (i + 1), make_block(5 * (i + 1)), 5 * i, i ? make_block(5 * i) : make_hash(0x33)}));
+      net.mine(1);
+      net.wait(60);
     }
-    // the operators count what they are asked: about three times for each height, and every five minutes while nothing happens
-    EXPECT_LE(one->m_reads, 21 * 5);
-    EXPECT_TRUE(one->m_troubles.empty());
+    // heights 5 to 105, and three votes for each; everybody votes equally often
+    ASSERT_EQ(net.algorand.decisions.size(), 21u);
+    for (size_t i = 0; i < 21; ++i)
+      EXPECT_EQ(net.algorand.decisions[i], 5 * (i + 1));
+    EXPECT_EQ(net.algorand.count_votes(), 63);
+    EXPECT_EQ(net.algorand.refused, 0);
+    for (const auto &one : net.members)
+    {
+      EXPECT_GE(one->m_votes, 12);
+      EXPECT_LE(one->m_votes, 13);
+      ASSERT_EQ(one->m_signed.size(), 21u); // each height once
+      for (size_t i = 0; i < 21; ++i)
+      {
+        EXPECT_TRUE(one->m_signed[i] == (signed_checkpoint{1, cryptonote::TESTNET, 5 * (i + 1), make_block(5 * (i + 1)), 5 * i, i ? make_block(5 * i) : make_hash(0x33)}));
+      }
+      // the operators count what they are asked: about three times for each height, and every five minutes while nothing happens
+      EXPECT_LE(one->m_reads, 21 * 5);
+      EXPECT_TRUE(one->m_troubles.empty());
+    }
+  }
+}
+
+TEST(checkpoint_signer, a_hidden_vote_costs_nothing)
+{
+  // Two operators never show him his vote, so he casts it again when it should be void. Version 1 of the contract takes it,
+  // and he pays for it each time.
+  for (const uint64_t app_id : {FIRST_CONTRACT, uint64_t(5966)})
+  {
+    network net(1, {make_list(1, 0, app_id)});
+    member &one = *net.members[0];
+    one.m_old_state = net.algorand.contracts.at(app_id);
+    net.mine(10);
+    net.wait(600);
+    while (!net.algorand.on_their_way.empty())
+      net.wait(1);
+    EXPECT_GE(one.m_votes, 5);
+    EXPECT_EQ(net.algorand.votes[0], app_id == FIRST_CONTRACT ? one.m_votes : 1);
+    EXPECT_EQ(net.algorand.refused, app_id == FIRST_CONTRACT ? 0 : one.m_votes - 1);
+    // it stays in its place, and counts for the next one
+    EXPECT_TRUE(net.algorand.contracts.at(app_id).votes[0] == (block_ref{5, make_block(5)}));
   }
 }
 
@@ -1065,6 +1172,45 @@ TEST(checkpoint_signer, does_not_sign_what_ombred_refuses)
   EXPECT_TRUE(one.m_signed.empty());
 }
 
+TEST(checkpoint_signer, with_bonds_two_votes_must_be_exempt)
+{
+  // signers 0, 3 and 4 agree, and that decides nothing
+  network net(5, {make_list_with_bonds()});
+  net.members[1]->m_runs = net.members[2]->m_runs = false;
+  for (int block = 1; block <= 30; ++block)
+  {
+    net.mine(1);
+    net.wait(60);
+  }
+  const block_ref last{25, make_block(25)};
+  const std::vector<block_ref> &votes = net.algorand.contracts.at(9386).votes;
+  for (const size_t number : {0, 3, 4})
+  {
+    EXPECT_TRUE(votes[number] == last);
+    EXPECT_EQ(net.members[number]->m_votes, 5);
+    EXPECT_FALSE(net.members[number]->m_troubles.empty());
+    EXPECT_TRUE(net.members[number]->m_signed.empty());
+  }
+  EXPECT_TRUE(net.algorand.decisions.empty());
+  EXPECT_EQ(net.algorand.refused, 0);
+
+  // the second exempt one has the last word
+  net.members[2]->m_runs = true;
+  net.wait(100);
+  EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{25}));
+  for (const size_t number : {0, 2, 3, 4})
+  {
+    EXPECT_EQ(net.members[number]->m_final, 25u);
+    EXPECT_TRUE(net.members[number]->m_troubles.empty());
+  }
+  // without the signers from outside, the three others go on
+  net.members[1]->m_runs = true;
+  net.members[3]->m_runs = net.members[4]->m_runs = false;
+  net.mine(5);
+  net.wait(100);
+  EXPECT_EQ(net.algorand.decisions, (std::vector<uint64_t>{25, 30}));
+}
+
 TEST(checkpoint_signer, with_bonds_the_signatures_come_first)
 {
   network net(5, {make_list_with_bonds()});
@@ -1075,7 +1221,9 @@ TEST(checkpoint_signer, with_bonds_the_signatures_come_first)
   }
   ASSERT_EQ(net.algorand.decisions.size(), 11u);
   EXPECT_EQ(net.algorand.decisions.back(), 55u);
-  EXPECT_EQ(net.algorand.count_votes(), 33);
+  // in two of five rounds, both signers from outside are among the first three, and then it takes a fourth vote
+  EXPECT_EQ(net.algorand.count_votes(), 33 + 4);
+  EXPECT_EQ(net.algorand.refused, 0);
   for (const auto &one : net.members)
   {
     EXPECT_TRUE(one->m_troubles.empty());
@@ -1085,8 +1233,11 @@ TEST(checkpoint_signer, with_bonds_the_signatures_come_first)
       heights.insert(body.height);
     EXPECT_EQ(heights.size(), 11u);
     EXPECT_LE(one->m_submitted, 3 * 11);
-    // who is from outside looks after his bond before he votes, and nobody else does
-    EXPECT_EQ(one->m_asked_for_bond, one->m_number < 3 ? 0 : one->m_votes);
+    // who is from outside looks after his bond before he votes, and as long as nothing is decided. Nobody else does.
+    if (one->m_number < 3)
+      EXPECT_EQ(one->m_asked_for_bond, 0);
+    else
+      EXPECT_GE(one->m_asked_for_bond, one->m_votes);
   }
 }
 
@@ -1127,24 +1278,24 @@ TEST(checkpoint_signer, does_not_vote_while_his_bond_does_not_count)
 
 TEST(checkpoint_signer, with_bonds_the_contract_alone_moves_nobody)
 {
-  // The bonds of signers 3 and 4 are spent, and somebody has the key of signer 0, too. Together they decide on a block of their
-  // own chain. The contract cannot know that two of these votes do not count.
+  // The bond of signer 3 is spent, and somebody has the keys of signers 0 and 1, too. Together they decide on a block of their
+  // own chain. The contract cannot know that one of these votes does not count.
   network net(5, {make_list_with_bonds()});
-  net.shared.spent = {3, 4};
-  for (const size_t thief : {0, 3, 4})
+  net.shared.spent = {3};
+  for (const size_t thief : {0, 1, 3})
     net.members[thief]->m_runs = false;
   net.mine(9);
   const signed_checkpoint theirs{1, cryptonote::TESTNET, 5, make_block(5, 1), 0, make_hash(0x33)};
-  contract_state &state = net.algorand.contracts.at(5966);
+  contract_state &state = net.algorand.contracts.at(9386);
   state.before = state.latest;
   state.latest = {5, theirs.hash};
-  net.shared.signers[theirs.to_blob()] = {0, 3, 4};
+  net.shared.signers[theirs.to_blob()] = {0, 1, 3};
   for (int block = 0; block < 20; ++block)
   {
     net.mine(1);
     net.wait(60);
   }
-  for (const size_t honest : {1, 2})
+  for (const size_t honest : {2, 4})
   {
     const member &one = *net.members[honest];
     EXPECT_GT(one.m_submitted, 0);
@@ -1154,10 +1305,10 @@ TEST(checkpoint_signer, with_bonds_the_contract_alone_moves_nobody)
     EXPECT_FALSE(one.m_troubles.empty());
   }
   // a block of the honest chain is another matter: whoever decides on it does no harm
-  net.members[1]->m_chain[5] = net.members[2]->m_chain[5] = theirs.hash;
+  net.members[2]->m_chain[5] = net.members[4]->m_chain[5] = theirs.hash;
   net.wait(60);
-  EXPECT_EQ(net.members[1]->m_final, 5u);
   EXPECT_EQ(net.members[2]->m_final, 5u);
+  EXPECT_EQ(net.members[4]->m_final, 5u);
 }
 
 TEST(checkpoint_signer, with_bonds_he_signs_what_he_has_voted_for)
@@ -1239,7 +1390,7 @@ TEST(checkpoint_signer, signer_lists)
     net.wait(60);
   }
   EXPECT_EQ(net.algorand.decisions.back(), 40u);
-  net.algorand.create(6000, {40, make_block(40)});
+  net.algorand.create(lists[1], {40, make_block(40)});
   for (int block = 50; block <= 65; ++block)
   {
     net.mine(1);

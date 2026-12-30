@@ -1,8 +1,8 @@
-# As much of Algorand as the check of commit 3.23 needs, in plain Python: keys, addresses and transactions; the virtual
+# As much of Algorand as the checks of commit 3.23 and later need, in plain Python: keys, addresses and transactions; the virtual
 # machine that runs the contract of the checkpoint signers, with an assembler for its source; and a private chain with
 # the API that ombre-checkpoint-signer talks to. It takes the contract's own bytes, so what the check tries is the
-# contract that is meant for the real chain. Before commit 3.23 this machine was compared with that of algod 5.1.2: the
-# same program, calls and results. Standard library only; needs Python 3.15 or newer.
+# contract that is meant for the real chain. Before commits 3.23 and 3.27 this machine was compared with that of algod 5.1:
+# the same programs, calls and results. Standard library only; needs Python 3.15 or newer.
 import base64, copy, hashlib, http.server, json, re, threading, time
 
 # --- Ed25519 (RFC 8032). Slow and not safe against observers, so it is for keys that everybody may know.
@@ -152,9 +152,9 @@ def signed(key, **fields):
 # --- The virtual machine, with the opcodes that the contract uses
 FIELDS = {"Sender": 0, "ApplicationID": 24, "OnCompletion": 25, "ApplicationArgs": 26, "NumAppArgs": 27}
 OPCODES = {
-    "+": 0x08, "-": 0x09, "*": 0x0B, "<": 0x0C, ">": 0x0D, "==": 0x12, "!": 0x14, "len": 0x15, "itob": 0x16, "btoi": 0x17,
+    "+": 0x08, "-": 0x09, "*": 0x0B, "<": 0x0C, ">": 0x0D, "==": 0x12, "!=": 0x13, "!": 0x14, "len": 0x15, "itob": 0x16, "btoi": 0x17,
     "txn": 0x31, "load": 0x34, "store": 0x35, "txna": 0x36, "bnz": 0x40, "bz": 0x41, "return": 0x43, "assert": 0x44,
-    "pop": 0x48, "dup": 0x49, "dup2": 0x4A, "concat": 0x50, "extract": 0x57, "extract3": 0x58, "extract_uint64": 0x5B,
+    "pop": 0x48, "dup": 0x49, "dup2": 0x4A, "concat": 0x50, "getbit": 0x53, "extract": 0x57, "extract3": 0x58, "extract_uint64": 0x5B,
     "app_global_get": 0x64, "app_global_put": 0x67, "pushbytes": 0x80, "pushint": 0x81, "bzero": 0xAF,
 }  # fmt: skip
 NAMES = {code: name for name, code in OPCODES.items()}
@@ -192,6 +192,12 @@ def assemble(source):
     for at, label in jumps:
         code = code[:at] + (labels[label] - at - 2).to_bytes(2, signed=True) + code[at + 2 :]
     return code, methods
+
+
+def programs(header):
+    """What contract.h holds: the bytes of each program, by its name there."""
+    found = re.findall(r"constexpr char (\w+)\[\] =([^;]+);", header)
+    return {name: bytes.fromhex("".join(re.findall('"([0-9a-f]+)"', lines))) for name, lines in found}
 
 
 class Refused(Exception):
@@ -245,9 +251,9 @@ def run(program, txn, app_id, state):
                 if not 0 <= n < WORD:
                     raise Refused(f"{name} overflowed, pc={start}")
                 stack.append(n)
-            case "==":
+            case "==" | "!=" as name:
                 b = pop(object)
-                stack.append(int(pop(type(b)) == b))
+                stack.append(int((pop(type(b)) == b) == (name == "==")))
             case "!":
                 stack.append(int(pop(int) == 0))
             case "len":
@@ -288,6 +294,11 @@ def run(program, txn, app_id, state):
             case "concat":
                 b, a = pop(bytes), pop(bytes)
                 stack.append(a + b)
+            case "getbit":  # of a byte string only
+                n, data = pop(int), pop(bytes)
+                if n >= 8 * len(data):
+                    raise Refused(f"getbit index beyond byteslice, pc={start}")
+                stack.append(data[n // 8] >> 7 - n % 8 & 1)
             case "extract":
                 begin, size, data = byte(), byte(), pop(bytes)
                 stack.append(part(data, begin, size or max(len(data) - begin, 0)))

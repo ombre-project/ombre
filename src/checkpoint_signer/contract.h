@@ -26,15 +26,28 @@
 // STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF
 // THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-// The contract on Algorand as its virtual machine takes it, in hex. contract.teal is the source, and
-// tests/ombre/commit-3.23-check.py compares both. Whoever changes the source has to change this, too; and since nobody can
-// change a contract that is there already, every signer list needs the program that its own contract was made with.
+// The contracts on Algorand as its virtual machine takes them, in hex. The sources are contract.teal and contract-1.teal, and
+// tests/ombre/commit-3.27-check.py compares them. Whoever changes a source has to change this, too. But nobody can change a
+// contract that is there already, so every signer list needs the program that its own contract was made with: a new contract
+// is a new version, and the older ones stay.
 
 #pragma once
 
 namespace checkpoint_signer
 {
+  // version 2, contract.teal: create-contract makes it
   constexpr char CONTRACT_PROGRAM[] =
+    "0a3119144431184100fc311b81041244361a008004635aede61244361a011581201244361a021581081244361a0315812012"
+    "4480066c61746573746435003400570820361a011244361a0217340081005b0d44361a02361a035035018100350281003503"
+    "813035048100350534041657070149644957002031001241001449572128340113445700213401504a678101350349572128"
+    "34011241001134028101083502495720011734050835054848340481010849350481350c40ffaf340344340281030c40003b"
+    "340581020c40003380066c61746573743401340057002850678130350434041657070149645700218128af50673404810108"
+    "49350481350c40ffe2810143311b81051244361a008004f391418c1244361a011581081244361a021581201244361a031581"
+    "a0011244361a04158101124480066c6174657374361a01361a02508128af506781303504340416570701361a033404813009"
+    "81200b812058361a0434048130095316570701508128af5067340481010849350481350c40ffcb810143";
+
+  // version 1, contract-1.teal: testnet's first signer list has it
+  constexpr char FIRST_CONTRACT_PROGRAM[] =
     "0a31191444311b8104124431184100d1361a008004635aede61244361a011581201244361a021581081244361a0315812012"
     "4480066c61746573746435003400570820361a011244361a0217340081005b0d44361a02361a035035018100350281003503"
     "8130350434041657070149644957002031001241000c5700203401504a678101350357202834011234020835024834048101"
@@ -43,9 +56,9 @@ namespace checkpoint_signer
     "1244361a031581a001124480066c6174657374361a01361a02508128af506781303504340416570701361a03340481300981"
     "200b8120588128af5067340481010849350481350c40ffd9810143";
 
-  // what runs when an account leaves the contract. The contract lets nobody in, so this does nothing: pushint 1, return
+  // what runs when an account leaves a contract. They let nobody in, so this does nothing: pushint 1, return
   constexpr char CLEAR_PROGRAM[] = "0a810143";
 
-  // both are for version 10 of the virtual machine, and the global state has this many byte slices and no numbers
+  // all are for version 10 of the virtual machine, and the global state has this many byte slices and no numbers
   constexpr unsigned CONTRACT_BYTE_SLICES = 6;
 }

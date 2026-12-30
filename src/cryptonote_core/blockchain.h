@@ -1523,11 +1523,12 @@ namespace cryptonote
      * @param id the hash of the block
      * @param bvc metadata concerning the block's validity
      * @param extra_block_txs txs belonging to this block that may not be in the mempool
+     * @param disconnected whether it has just left the main chain, which is still being switched
      *
      * @return true if the block was added successfully, otherwise false
      */
     bool handle_alternative_block(const block& b, const crypto::hash& id,
-      block_verification_context& bvc, pool_supplement& extra_block_txs);
+      block_verification_context& bvc, pool_supplement& extra_block_txs, bool disconnected = false);
 
     /**
      * @brief builds a list of blocks connecting a block to the main chain
@@ -1609,9 +1610,12 @@ namespace cryptonote
     /**
      * @brief switches to a signed checkpoint, whose block is an alternative one, and to the best chain on top of it
      *
+     * @param claim the checkpoint with its signatures, if it is only a claim so far, and enough of them count: the switch makes
+     * it complete
+     *
      * @return final if the main chain holds the block now, refused if its branch is a wrong one, pending if it is not valid
      */
-    checkpoint_state switch_to_signed_checkpoint(const signed_checkpoint& checkpoint);
+    checkpoint_state switch_to_signed_checkpoint(const signed_checkpoint& checkpoint, const checkpoint_record* claim = NULL);
 
     /**
      * @brief after a change of the main chain: is the pending checkpoint final now, or one that was only a claim, and does the

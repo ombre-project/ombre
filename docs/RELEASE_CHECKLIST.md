@@ -23,11 +23,12 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
 * [ ] Mainnet's seed nodes in `src/p2p/net_node.inl` (`get_ip_seed_nodes`), and
       its first signer list in `src/checkpoints/signed_checkpoints.cpp`
       (`get_lists`). Testnet's are there, and `docs/TESTNET.md` describes them.
-* [ ] Before the contract of a new signer list, on stagenet as on mainnet:
-      `src/checkpoint_signer/contract.teal` refuses a vote that is already in the
-      signer's slot. Without this, an API that hides the vote and asks for the
-      highest fee makes a signer pay again and again. Testnet's contract
-      `782320480` stays as it is.
+* [ ] The contract of a new signer list, on stagenet as on mainnet, comes from
+      `ombre-checkpoint-signer create-contract` of commit 3.27 or later. That
+      makes version 2, `src/checkpoint_signer/contract.teal`, and `status` says
+      `program version 2`. For a list with bonds it takes `--bond` and all five
+      signers as in the list: the contract holds who is exempt, and nobody can
+      change that later. Testnet's contract `782320480` stays as it is.
 * [ ] A signer list with bonds (`docs/SIGNED_CHECKPOINTS.md`): at least three
       signers are exempt. For each of the others, `ombre-wallet-cli` with a
       synchronized node says of his proof that it is good, holds the bond in
@@ -36,7 +37,8 @@ binary on SourceForge FRS (`https://sourceforge.net/projects/ombre/files/`).
       checks the rest. From the list's first height on, `get_checkpoint` says
       `counts` for all `signers`.
 * [ ] Before the first list with bonds is out, Ombre Exchange goes by `counts`,
-      too, and not by the number of signatures alone.
+      too, and wants two of the three signatures from `exempt` signers. The number
+      of signatures alone is not enough.
 
 ## 2. Full Test Suite Gate (All Suites Passing)
 

@@ -1,30 +1,32 @@
 #pragma version 10
 
-// Ombre signed checkpoints: the contract on Algorand that counts the votes of the five signers, as
-// docs/SIGNED_CHECKPOINTS.md specifies it.
+// Ombre signed checkpoints: version 2 of the contract on Algorand that counts the votes of the five signers, as
+// docs/SIGNED_CHECKPOINTS.md specifies it. `ombre-checkpoint-signer create-contract` makes it. Version 1, contract-1.teal,
+// takes the same vote again and again, and does not know who is exempt from a bond.
 //
 // Its global state. A height has 8 bytes, the highest first; a block is the 32 bytes of its hash.
 //   "latest"     the last decision, height and block, and the one before it, height and block           80 bytes
-//   "0" ... "4"  a signer: his Ed25519 key, which is also his Algorand address, and his vote, height
-//                and block; these last 40 bytes are 0 while he has no vote                              72 bytes
+//   "0" ... "4"  a signer: his Ed25519 key, which is also his Algorand address; 1 if he is exempt from
+//                a bond, and 0 if not; and his vote, height and block, 40 bytes that are 0 while he
+//                has none                                                                               73 bytes
 //
 // There are two calls, create and vote. The contract refuses everything else, so nobody can change it or delete it, not
 // even the one who created it.
 //
 // Only opcodes with constants inside are used here, so that every assembler makes the same bytes of it. contract.h holds
-// these bytes, and tests/ombre/commit-3.23-check.py compares both.
+// these bytes, and tests/ombre/commit-3.27-check.py compares both.
 
     txn OnCompletion            // 0, NoOp: no update, no deletion, no opt-in
     !
-    assert
-    txn NumAppArgs
-    pushint 4
-    ==
     assert
     txn ApplicationID           // 0 only while the contract is being created
     bz create
 
 // vote(prev_hash, height, hash): the sender votes for a block, on top of the last decision
+    txn NumAppArgs
+    pushint 4
+    ==
+    assert
     txna ApplicationArgs 0
     pushbytes 0x635aede6        // vote(byte[32],uint64,byte[32])void
     ==
@@ -69,13 +71,16 @@
     store 1                     // slot 1: the vote, 40 bytes
 
     // Go through the signers: put the vote in its place, and count all votes for the same block.
-    // slot 2: how many there are; slot 3: whether the sender is a signer; slot 4: the name of a signer, "0" is 48
+    // slot 2: how many there are; slot 3: whether the sender is a signer; slot 4: the name of a signer, "0" is 48;
+    // slot 5: how many of these votes are from exempt signers
     pushint 0
     store 2
     pushint 0
     store 3
     pushint 48
     store 4
+    pushint 0
+    store 5
 next_signer:
     load 4
     itob
@@ -87,7 +92,12 @@ next_signer:
     txn Sender
     ==
     bz another_signer
-    extract 0 32
+    dup
+    extract 33 40
+    load 1
+    !=
+    assert                      // the same vote again would change nothing, and he would pay for it
+    extract 0 33
     load 1
     concat                      // name, the same signer with his new vote
     dup2
@@ -95,12 +105,23 @@ next_signer:
     pushint 1
     store 3
 another_signer:
-    extract 32 40
+    dup
+    extract 33 40
     load 1
     ==
+    bz counted
     load 2
+    pushint 1
     +
     store 2
+    dup
+    extract 32 1
+    btoi
+    load 5
+    +
+    store 5
+counted:
+    pop
     pop
     load 4
     pushint 1
@@ -117,8 +138,12 @@ another_signer:
     pushint 3
     <
     bnz done
+    load 5
+    pushint 2
+    <
+    bnz done
 
-    // Three equal votes are a decision, for good.
+    // Three equal votes are a decision, for good, if two of them are from exempt signers.
     pushbytes "latest"
     load 1
     load 0
@@ -133,7 +158,7 @@ clear_vote:
     extract 7 1
     dup
     app_global_get
-    extract 0 32
+    extract 0 33
     pushint 40
     bzero
     concat
@@ -150,10 +175,15 @@ done:
     pushint 1
     return
 
-// create(height, hash, signers): the contract starts at a block on which everybody agrees, and never gets other signers
+// create(height, hash, signers, exempt): the contract starts at a block on which everybody agrees, and never gets other
+// signers. The highest bit of `exempt` is for the first one.
 create:
+    txn NumAppArgs
+    pushint 5
+    ==
+    assert
     txna ApplicationArgs 0
-    pushbytes 0xbda564f3        // create(uint64,byte[32],address[5])void
+    pushbytes 0xf391418c        // create(uint64,byte[32],address[5],bool[5])void
     ==
     assert
     txna ApplicationArgs 1
@@ -169,6 +199,11 @@ create:
     txna ApplicationArgs 3
     len
     pushint 160
+    ==
+    assert
+    txna ApplicationArgs 4
+    len
+    pushint 1
     ==
     assert
 
@@ -195,6 +230,14 @@ next_key:
     *
     pushint 32
     extract3
+    txna ApplicationArgs 4
+    load 4
+    pushint 48
+    -
+    getbit
+    itob
+    extract 7 1
+    concat
     pushint 40
     bzero
     concat

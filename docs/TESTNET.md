@@ -48,7 +48,9 @@ last checkpoint. With `--no-notary` a node does without them.
 
 Everybody can read the contract with the votes from any node of Algorand's
 TestNet, for example at
-<https://testnet-api.4160.nodely.dev/v2/applications/782320480>.
+<https://testnet-api.4160.nodely.dev/v2/applications/782320480>. Its source is
+`src/checkpoint_signer/contract-1.teal`. Later lists get
+[another contract](SIGNED_CHECKPOINTS.md#two-contracts), but this one stays.
 
 ## Running the seed nodes and the signers
 

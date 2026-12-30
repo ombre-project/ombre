@@ -119,6 +119,7 @@ namespace cryptonote
 {
   //---------------------------------------------------------------------------
   constexpr size_t signer_list::MOST_WITH_BONDS;
+  constexpr size_t signer_list::LEAST_EXEMPT;
   //---------------------------------------------------------------------------
   bool signer_list::from_string(const std::string &text, signer_list &list)
   {
@@ -155,6 +156,17 @@ namespace cryptonote
         return false;
     }
     return true;
+  }
+  //---------------------------------------------------------------------------
+  size_t signer_list::count_exempt(const std::map<uint8_t, checkpoint_signature> &signatures) const
+  {
+    return std::count_if(signatures.begin(), signatures.end(),
+      [this](const std::pair<const uint8_t, checkpoint_signature> &signature) { return bonds.count(signature.first) == 0; });
+  }
+  //---------------------------------------------------------------------------
+  bool signer_list::is_enough(const std::map<uint8_t, checkpoint_signature> &signatures) const
+  {
+    return signatures.size() >= threshold && (bonds.empty() || count_exempt(signatures) >= LEAST_EXEMPT);
   }
   //---------------------------------------------------------------------------
   std::string signed_checkpoint::to_blob() const
@@ -269,8 +281,8 @@ namespace cryptonote
             std::find(list.keys.begin(), list.keys.begin() + j, list.keys[j]) != list.keys.begin() + j) // it would count twice
           return false;
       // The exempt signers alone must be enough. Otherwise spent bonds could stop the checkpoints.
-      if (!list.bonds.empty() && (list.bond == 0 || list.keys.size() > signer_list::MOST_WITH_BONDS ||
-          list.bonds.rbegin()->first >= list.keys.size() || list.keys.size() < list.bonds.size() + list.threshold))
+      if (!list.bonds.empty() && (list.bond == 0 || list.keys.size() > signer_list::MOST_WITH_BONDS || list.bonds.rbegin()->first >= list.keys.size() ||
+          list.keys.size() < list.bonds.size() + std::max<size_t>(list.threshold, signer_list::LEAST_EXEMPT)))
         return false;
       if (i > 0 && (list.number <= lists[i - 1].number || list.first_height <= lists[i - 1].first_height))
         return false;
@@ -357,7 +369,9 @@ namespace cryptonote
     const signer_list *list = get_list(body);
     if (!list)
       return {verdict::ignored, "its signer list is not in force at its height", {}, {}};
-    if (body.height <= m_seen)
+    const auto last_one = m_complete.find(body.height);
+    const bool more = !list->bonds.empty() && body.height == m_seen && last_one != m_complete.end() && last_one->second.body == body;
+    if (body.height <= m_seen && !more)
       return {verdict::ignored, "it is not above the last complete checkpoint", {}, {}};
 
     for (const auto &out : m_out)
@@ -365,11 +379,17 @@ namespace cryptonote
         record.signatures.erase(out.second);
     if (record.signatures.empty())
       return {verdict::ignored, "its signers have lost their bonds", {}, {}};
+    if (more)
+      return add_more(last_one->second, record, *list, now);
 
-    // A complete checkpoint counts, whatever its signers have signed before: only its signatures must be valid.
-    const bool enough = record.signatures.size() >= list->threshold;
-    const std::string message = body.to_blob();
+    // A complete checkpoint counts, whatever its signers have signed before: only its signatures must be valid. The ones that
+    // are here already belong to it. Otherwise somebody with a stolen key could sign for the top block all the time, and the
+    // real signer, for a block further down, would never be heard again.
     checkpoint_record known{body, get_known(body)};
+    std::map<uint8_t, checkpoint_signature> all = known.signatures;
+    all.insert(record.signatures.begin(), record.signatures.end());
+    const bool enough = list->is_enough(all);
+    const std::string message = body.to_blob();
     std::map<uint8_t, checkpoint_signature> fresh;
     bool again = false;
     std::string reason = "it brings nothing new";
@@ -398,6 +418,10 @@ namespace cryptonote
         if (why)
         {
           reason = why;
+          if (own && body.height < last_height)
+            MCLOG_RED(el::Level::Error, "global", "CHECKPOINT ALARM: this node's signer has signed block " << body.hash << " at height " << body.height
+                << ", but signer " << std::to_string(signature.first) << " of list " << std::to_string(list->number) << " has signed block " << signer.last->hash
+                << " at height " << last_height << " before. Somebody else may have this key.");
           continue;
         }
       }
@@ -447,12 +471,10 @@ namespace cryptonote
       }
     }
     known.signatures.insert(fresh.begin(), fresh.end());
-    if (known.signatures.size() < list->threshold)
+    if (!list->is_enough(known.signatures))
       return {verdict::kept, {}, known.to_blob(), {}};
 
-    const size_t exempt = std::count_if(known.signatures.begin(), known.signatures.end(),
-      [list](const std::pair<const uint8_t, checkpoint_signature> &signature) { return list->bonds.count(signature.first) == 0; });
-    const bool certain = exempt >= list->threshold;
+    const bool certain = list->count_exempt(known.signatures) >= list->threshold;
     if (certain)
       complete(known);
     else
@@ -473,6 +495,31 @@ namespace cryptonote
     if (relay)
       relayed.push_back(now);
     return {certain ? verdict::complete : verdict::claimed, {}, relay ? known.to_blob() : std::string(), body};
+  }
+  //---------------------------------------------------------------------------
+  // Three signatures are enough for this node, but not for somebody who asks it and does not trust it: without a chain of his
+  // own, he cannot see whether a bond is spent. So he goes by the exempt signers, and theirs may be the fourth and the fifth.
+  signed_checkpoints::outcome signed_checkpoints::add_more(checkpoint_record &last, const checkpoint_record &record, const signer_list &list, clock::time_point now)
+  {
+    const std::string message = record.body.to_blob();
+    std::map<uint8_t, checkpoint_signature> fresh;
+    for (const auto &signature : record.signatures)
+    {
+      if (signature.first >= list.keys.size())
+        return {verdict::wrong_signature, "there is no signer " + std::to_string(signature.first), {}, {}};
+      if (last.signatures.count(signature.first))
+        continue;
+      if (!is_valid(signature.second, message, list.keys[signature.first]))
+        return {verdict::wrong_signature, "the signature of signer " + std::to_string(signature.first) + " is wrong", {}, {}};
+      fresh.insert(signature);
+    }
+    if (fresh.empty())
+      return {verdict::ignored, "it brings nothing new", {}, {}};
+    last.signatures.insert(fresh.begin(), fresh.end());
+    const bool relay = allow(m_more_relayed, now, MOST_RELAYED);
+    if (relay)
+      m_more_relayed.push_back(now);
+    return {verdict::kept, {}, relay ? last.to_blob() : std::string(), {}};
   }
   //---------------------------------------------------------------------------
   std::map<uint8_t, checkpoint_signature> signed_checkpoints::get_known(const signed_checkpoint &checkpoint) const
@@ -630,7 +677,7 @@ namespace cryptonote
             << std::to_string(record.body.list) << " is not in force there");
         continue;
       }
-      if (record.signatures.size() < list->threshold || !get_fault(record, *list).empty())
+      if (!list->is_enough(record.signatures) || !get_fault(record, *list).empty())
       {
         MWARNING("The stored checkpoint at height " << record.body.height << " does not have enough valid signatures");
         continue;

@@ -1,0 +1,211 @@
+#pragma version 10
+
+// Ombre signed checkpoints: version 1 of the contract on Algorand that counts the votes of the five signers. Only testnet's
+// first signer list has it, app 782320480. For every later list there is version 2, contract.teal.
+//
+// Its global state. A height has 8 bytes, the highest first; a block is the 32 bytes of its hash.
+//   "latest"     the last decision, height and block, and the one before it, height and block           80 bytes
+//   "0" ... "4"  a signer: his Ed25519 key, which is also his Algorand address, and his vote, height
+//                and block; these last 40 bytes are 0 while he has no vote                              72 bytes
+//
+// There are two calls, create and vote. The contract refuses everything else, so nobody can change it or delete it, not
+// even the one who created it.
+//
+// Only opcodes with constants inside are used here, so that every assembler makes the same bytes of it. contract.h holds
+// these bytes, and tests/ombre/commit-3.23-check.py compares both.
+
+    txn OnCompletion            // 0, NoOp: no update, no deletion, no opt-in
+    !
+    assert
+    txn NumAppArgs
+    pushint 4
+    ==
+    assert
+    txn ApplicationID           // 0 only while the contract is being created
+    bz create
+
+// vote(prev_hash, height, hash): the sender votes for a block, on top of the last decision
+    txna ApplicationArgs 0
+    pushbytes 0x635aede6        // vote(byte[32],uint64,byte[32])void
+    ==
+    assert
+    txna ApplicationArgs 1
+    len
+    pushint 32
+    ==
+    assert
+    txna ApplicationArgs 2
+    len
+    pushint 8
+    ==
+    assert
+    txna ApplicationArgs 3
+    len
+    pushint 32
+    ==
+    assert
+
+    pushbytes "latest"
+    app_global_get
+    store 0                     // slot 0: the last decision and the one before it
+
+    // The voter must know the last decision, and may only go on from there.
+    load 0
+    extract 8 32
+    txna ApplicationArgs 1
+    ==
+    assert
+    txna ApplicationArgs 2
+    btoi
+    load 0
+    pushint 0
+    extract_uint64
+    >
+    assert
+
+    txna ApplicationArgs 2
+    txna ApplicationArgs 3
+    concat
+    store 1                     // slot 1: the vote, 40 bytes
+
+    // Go through the signers: put the vote in its place, and count all votes for the same block.
+    // slot 2: how many there are; slot 3: whether the sender is a signer; slot 4: the name of a signer, "0" is 48
+    pushint 0
+    store 2
+    pushint 0
+    store 3
+    pushint 48
+    store 4
+next_signer:
+    load 4
+    itob
+    extract 7 1
+    dup
+    app_global_get              // name, signer
+    dup
+    extract 0 32
+    txn Sender
+    ==
+    bz another_signer
+    extract 0 32
+    load 1
+    concat                      // name, the same signer with his new vote
+    dup2
+    app_global_put
+    pushint 1
+    store 3
+another_signer:
+    extract 32 40
+    load 1
+    ==
+    load 2
+    +
+    store 2
+    pop
+    load 4
+    pushint 1
+    +
+    dup
+    store 4
+    pushint 53
+    <
+    bnz next_signer
+
+    load 3
+    assert                      // nobody else votes
+    load 2
+    pushint 3
+    <
+    bnz done
+
+    // Three equal votes are a decision, for good.
+    pushbytes "latest"
+    load 1
+    load 0
+    extract 0 40
+    concat
+    app_global_put
+    pushint 48
+    store 4
+clear_vote:
+    load 4
+    itob
+    extract 7 1
+    dup
+    app_global_get
+    extract 0 32
+    pushint 40
+    bzero
+    concat
+    app_global_put
+    load 4
+    pushint 1
+    +
+    dup
+    store 4
+    pushint 53
+    <
+    bnz clear_vote
+done:
+    pushint 1
+    return
+
+// create(height, hash, signers): the contract starts at a block on which everybody agrees, and never gets other signers
+create:
+    txna ApplicationArgs 0
+    pushbytes 0xbda564f3        // create(uint64,byte[32],address[5])void
+    ==
+    assert
+    txna ApplicationArgs 1
+    len
+    pushint 8
+    ==
+    assert
+    txna ApplicationArgs 2
+    len
+    pushint 32
+    ==
+    assert
+    txna ApplicationArgs 3
+    len
+    pushint 160
+    ==
+    assert
+
+    pushbytes "latest"
+    txna ApplicationArgs 1
+    txna ApplicationArgs 2
+    concat
+    pushint 40
+    bzero
+    concat
+    app_global_put
+
+    pushint 48
+    store 4
+next_key:
+    load 4
+    itob
+    extract 7 1
+    txna ApplicationArgs 3
+    load 4
+    pushint 48
+    -
+    pushint 32
+    *
+    pushint 32
+    extract3
+    pushint 40
+    bzero
+    concat
+    app_global_put
+    load 4
+    pushint 1
+    +
+    dup
+    store 4
+    pushint 53
+    <
+    bnz next_key
+    pushint 1
+    return

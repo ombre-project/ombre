@@ -338,7 +338,8 @@ namespace checkpoint_signer
       m_troubles.clear("vote refused");
       return true;
     }
-    // The contract refuses a vote if three others have settled the height in this moment. That costs nothing.
+    // The contract refuses a vote if others have settled the height in this moment, or if it is there already, and the
+    // operators have not shown it. That costs nothing.
     if (error.find("logic eval error") == std::string::npos)
       m_troubles.set("vote refused", "Algorand does not take the vote of " + get_address(m_key.get_public()) + ": " + error, clock::now());
     return false;

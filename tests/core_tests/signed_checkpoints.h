@@ -28,6 +28,7 @@
 
 #pragma once
 #include <initializer_list>
+#include <memory>
 
 #include "chaingen.h"
 
@@ -49,8 +50,8 @@ protected:
   static bool set_limit(cryptonote::core& c, uint64_t seconds);
 
   // Signers 0, 1, 2 and 4 are exempt, and signer 3 holds an output of the reward of block 1, which must be two blocks old. The
-  // event after the genesis block is his wallet.
-  static bool set_signers(cryptonote::core& c, const std::vector<test_event_entry>& events);
+  // event after the genesis block is his wallet. If there are two from outside, signer 4 holds one of block 2.
+  static bool set_signers(cryptonote::core& c, const std::vector<test_event_entry>& events, bool two_from_outside = false);
   // the signatures come from another node, all at once
   static cryptonote::signed_checkpoints::verdict sign(cryptonote::core& c, const cryptonote::signed_checkpoint& checkpoint, std::initializer_list<uint8_t> signers);
   // signer 3 pays all that he holds to somebody
@@ -207,4 +208,27 @@ SIGNED_CHECKPOINT_TEST(signer_bond_nobody_vouches,
 // whoever has lost his bond up to the last final checkpoint is out
 SIGNED_CHECKPOINT_TEST(signer_bond_out_for_good,
   SIGNED_CHECKPOINT_CALLBACK(sign_all);
+);
+
+// two signers from outside who hold their coins, and one stolen key: that is not enough
+SIGNED_CHECKPOINT_TEST(signer_bond_one_exempt_signer,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+);
+
+// While the node switches to a signed block, the same signers sign a higher one, which it does not have yet. Once the block is
+// there before the signatures, and once it comes after them.
+SIGNED_CHECKPOINT_TEST(signer_bond_next_claim_during_the_switch,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+  SIGNED_CHECKPOINT_CALLBACK(check_not_switched_back);
+);
+SIGNED_CHECKPOINT_TEST(signer_bond_next_claim_when_the_block_comes,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+  SIGNED_CHECKPOINT_CALLBACK(check_switched);
+);
+
+// while the node leaves its chain for one with more work, three signatures come for a block of the chain that it leaves
+SIGNED_CHECKPOINT_TEST(signer_bond_claim_for_the_chain_it_leaves,
+  SIGNED_CHECKPOINT_CALLBACK(sign_all);
+  SIGNED_CHECKPOINT_CALLBACK(check_there_and_back);
+  std::shared_ptr<crypto::hash> m_notified = std::make_shared<crypto::hash>(crypto::null_hash);
 );

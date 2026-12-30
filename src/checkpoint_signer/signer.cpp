@@ -193,7 +193,7 @@ namespace checkpoint_signer
     // One height may be left out when blocks come very fast. The contract of a new list may be older than the list.
     if (round >= 3 * BLOCKS && std::max(state.latest.height, list.first_height) <= round - 3 * BLOCKS)
       m_troubles.set("progress", "The signers have not decided on any block since height " + std::to_string(state.latest.height) +
-          ". It takes three of them who vote for the same one.", now);
+          ". It takes three of them who vote for the same one" + (list.bonds.empty() ? "." : ", and two of these without a bond."), now);
     else
       m_troubles.clear("progress");
   }

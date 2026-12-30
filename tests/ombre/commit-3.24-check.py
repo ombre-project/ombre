@@ -190,8 +190,8 @@ class Liar(Operator):
         height = (judge.height() - 6) // 5 * 5
         for value in said.get("params", {}).get("global-state", []):
             if len(name := base64.b64decode(value["key"])) == 1:
-                key = base64.b64decode(value["value"]["bytes"])[:32]
-                value["value"]["bytes"] = b64(key + height.to_bytes(8) + bytes.fromhex(judge.block(height)["hash"]))
+                signer = base64.b64decode(value["value"]["bytes"])[:-40]
+                value["value"]["bytes"] = b64(signer + height.to_bytes(8) + bytes.fromhex(judge.block(height)["hash"]))
         return code, said
 
 
@@ -483,7 +483,7 @@ try:
     CHAIN.id, CHAIN.hash = "testnet-v1.0", base64.b64decode(TESTNET_HASH)
     creator = bytes.fromhex(SIGNERS[0])
     state = {b"latest": bytes(8) + bytes.fromhex(one.block(0)["hash"]) + bytes(40), **{b"%d" % i: bytes.fromhex(k) + bytes(40) for i, k in enumerate(SIGNERS)}}
-    CODE, _ = assemble(text(f"{FOLDER}/contract.teal"))
+    CODE, _ = assemble(text(f"{FOLDER}/contract-1.teal"))
     CHAIN.next["apps"][APP] = {"creator": creator, "approval": CODE, "clear": CLEAR, "schema": {"nbs": 6}, "state": state}
     CHAIN.block()
     liar.lies = False

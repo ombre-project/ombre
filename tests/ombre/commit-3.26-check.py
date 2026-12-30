@@ -14,7 +14,8 @@
 #      signatures count; a new node, a restart, and signatures for blocks that nobody has;
 #   5. a wallet that keeps the outputs, and spends them later on one of two chains: which chain the nodes take, also
 #      when they have forgotten a payment in the other one;
-#   6. all five signers with their programs, until both bonds are spent and the key of a third signer is stolen.
+#   6. all five signers with their programs, until both bonds are spent and the keys of two more signers are stolen.
+# Since commit 3.27, two of the three signatures must be from exempt signers.
 # Everything runs on 127.0.0.1 with private chains. The signers' keys are public, and the wallets are new ones. It takes
 # about six minutes.
 # Run from the source folder:
@@ -55,11 +56,11 @@ CHANGES = {
     LISTS: (
         "      claim &last = m_claims[{list->number, get_set(known)}];\n",
         "    std::vector<clock::time_point> &relayed = certain ? m_relayed : m_claims_relayed[{list->number, get_set(known)}];\n",
-        "list.keys.size() < list.bonds.size() + list.threshold))\n",
+        "          list.keys.size() < list.bonds.size() + std::max<size_t>(list.threshold, signer_list::LEAST_EXEMPT)))\n",
     ),
     CHAIN: (
         "  if (!list || (!branch.empty() && branch.back().height != claim.body.height))\n",
-        "      const checkpoint_state state = switch_to_signed_checkpoint(*decision);\n",
+        "      const checkpoint_state state = switch_to_signed_checkpoint(*decision, good_claim.get_ptr());\n",
         "    m_signed_checkpoints.accept(claim);\n",
         "    m_signed_checkpoints.set_out(list ? list->number : 0, std::move(out));\n",
     ),
@@ -208,6 +209,7 @@ class Wallet:
         if not until(self.answers, 60):
             raise RuntimeError("no answer from ombre-wallet-rpc within 60 s")
         self.rpc("create_wallet", filename=name, password="", language="English")
+        self.rpc("auto_refresh", enable=False)  # it must not look by itself while a node is on another chain for a moment
         self.address = self.rpc("get_address")["address"]
 
     def answers(self):
@@ -417,9 +419,9 @@ try:
     state = door.submit(door.block(700), genesis, 3)
     ok = state == ("final", 3) and until(lambda: far.final() == 700, 20)
     check("the outsider's signature is the third one, and other nodes find the same", ok, state)
-    state = door.submit(door.block(705), door.block(700), 0, 3, 4)
-    ok = state == ("final", 3) and until(lambda: far.final() == 705, 20)
-    check("so it is with both of them and one exempt signer", ok, state)
+    states = [door.submit(door.block(705), door.block(700), *numbers) for numbers in ((0, 3, 4), (1,))]
+    ok = states == [("pending", 3), ("final", 4)] and until(lambda: far.final() == 705, 20)
+    check("with both of them it takes two exempt signers", ok, states)
     said = door.rpc("get_checkpoint")
     check("get_checkpoint goes by the last final checkpoint then", said["height"] == 705 and door.counting() == "01234", said["height"])
     new = Node("new").start(*LIST, to=[far])
@@ -430,11 +432,11 @@ try:
     check("after a restart, the checkpoint is final at once", ok, far.final())
     far.stop().start(*LIST, to=[door])
 
-    # one exempt key and both outsiders can sign for blocks that nobody has, and nobody can judge that
+    # two exempt keys and an outsider can sign for blocks that nobody has, and nobody can judge that
     until(lambda: door.rpc("get_connections").get("connections"), 20)
-    states = {door.submit((h, f"{h:064x}"), genesis, 0, 3, 4)[0] for h in range(10**6, 10**6 + 200)}
+    states = {door.submit((h, f"{h:064x}"), genesis, 0, 2, 3) for h in range(10**6, 10**6 + 200)}
     time.sleep(2)
-    ok = states == {"pending"} and door.final() == far.final() == 705 and len(door.rpc("get_connections")["connections"]) == 1
+    ok = states == {("pending", 3)} and door.final() == far.final() == 705 and len(door.rpc("get_connections")["connections"]) == 1
     state = door.submit(door.block(710), door.block(705), 1, 2, 4)
     ok = ok and until(lambda: far.final() == 710, 20) and state == ("final", 3)
     check("200 checkpoints without a block hold up neither the next good one, nor the nodes that pass them on", ok, f"{states}, then {state}")
@@ -519,7 +521,7 @@ try:
     for i in range(5):
         ALGORAND.fund(KEYS[i].public, 10_000_000)
         Signer(i, judge)
-    code, said = program("ombre-checkpoint-signer", "create-contract", *signers[0].options, "--signers", ",".join(k.public.hex() for k in KEYS[:5]))
+    code, said = program("ombre-checkpoint-signer", "create-contract", *signers[0].options, "--signers", ",".join([*three, *good]), f"--bond={BOND}")
     app_id = int(re.search(r"Signer list 1: 1:0:(\d+):", said)[1])
     LIST = list_option(*three, *good, app_id=app_id)
     judge.stop().start("--offline", *LIMIT, "--checkpoint-signer", *LIST)
@@ -545,9 +547,9 @@ try:
     ok = took and signers[4].says(words) and judge.counting(judge.top()[0]) == "012"
     check("so does the other one, and three exempt signers are left. They are enough", ok, took)
 
-    # Now somebody has the key of signer 0, too. With the two outsiders he decides on a block of his own chain. The contract
-    # cannot know that their votes should not count.
-    for i in (0, 3, 4):
+    # Now somebody has the keys of signers 0 and 1, too. With one of the outsiders he decides on a block of his own chain. The
+    # contract cannot know that this vote should not count.
+    for i in (0, 1, 3):
         signers[i].stop()
     latest = judge.block(judge.final())
     thief = Node("thief", judge.stop()).start("--offline", "--checkpoint-signer", *LIST)
@@ -560,18 +562,18 @@ try:
     tip = judge.top()
     judge.stop().start(*LIMIT, "--checkpoint-signer", "--keep-alt-blocks", *LIST)
     vote = next(v for k, v in assemble(text(CONTRACT))[1].items() if k.startswith("vote("))
-    for i in (0, 3, 4):
+    for i in (0, 1, 3):
         fields = {"type": "appl", "apid": app_id, "fee": 1000, "fv": ALGORAND.round - 5, "lv": ALGORAND.round + 50, "gen": ALGORAND.id, "gh": ALGORAND.hash}
         ALGORAND.send(signed(KEYS[i], apaa=[vote, bytes.fromhex(latest[1]), false_block[0].to_bytes(8), bytes.fromhex(false_block[1])], **fields))
     ok = until(lambda: ALGORAND.app(app_id)[b"latest"][8:40].hex() == false_block[1], 10)
-    state = thief.submit(false_block, latest, 0, 3, 4)
+    state = thief.submit(false_block, latest, 0, 1, 3)
     thief.stop().start("--checkpoint-signer", *LIST, to=[judge])
     ok = ok and until(lambda: judge.info()["alt_blocks_count"] == 12, 60) and state[0] == "pending"
     words = f"The signers have decided on block {false_block[1]} at height {false_block[0]}, which ombred does not have on its main chain yet"
-    ok = ok and all(s.says(words) for s in signers[1:3])
+    ok = ok and all(signers[i].says(words) for i in (2, 4))
     time.sleep(3)
     ok = ok and judge.top() == tip and judge.final() == latest[0] and not any(f"Signed block {false_block[1]}" in text(s.log) for s in signers)
-    check("two spent bonds and one stolen key decide on a false block: no signer signs it, and no node follows", ok, f"block {judge.top()[0]}, checkpoint {judge.final()}")
+    check("a spent bond and two stolen keys decide on a false block: no signer signs it, and no node follows", ok, f"block {judge.top()[0]}, checkpoint {judge.final()}")
 except Exception as e:
     check("test run completed", False, f"{type(e).__name__}: {e}, line {e.__traceback__.tb_lineno}")
 finally:

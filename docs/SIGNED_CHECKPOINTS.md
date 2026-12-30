@@ -1,35 +1,51 @@
 # Ombre signed checkpoints: specification
 
-Version 3, 29 December 2026
+Version 4, 30 December 2026
 
 Every five blocks, five signers agree on one and sign it. With three signatures, no `ombred` undoes it or anything below it: payments are final 6 to 10 minutes after mining. An Algorand contract counts the votes ([315 ALGO a year](https://dev.algorand.co/concepts/transactions/fees/)); Ombre's network carries signatures. Later blocks can be undone; a majority miner can delay checkpoints.
 
-Commits 3.22 to 3.24 brought version 1, and commit 3.25 what holds [without checkpoints](#without-checkpoints) and [after a long pause](#after-a-long-pause). Commit 3.26 brings [bonds for signers from outside](#bonds). They are for a later list: testnet's has none, and there is no other list yet.
+Commits 3.22 to 3.24 brought signed checkpoints, and commit 3.25 what holds [without checkpoints](#without-checkpoints) and [after a long pause](#after-a-long-pause). Commit 3.26 brought [bonds for signers from outside](#bonds), and commit 3.27 the [second contract](#two-contracts), where two signers without a bond must agree. Both are for later lists: testnet's has no bonds and keeps its contract, and there is no other list yet.
 
 ## Voting and signing
 
 - **Round:** it settles H, the highest multiple of 5 with at least five blocks on top of it.
 - **Contract:** holds `latest` (height, hash, decision before) and one vote per signer. It starts at height 0 with genesis, a later one at a final checkpoint. No owner, no updates.
-- **Vote:** `vote(prev_hash, height, hash)` needs a signer, the hash of `latest` and a greater height. It replaces the signer's earlier vote, so a 2–2 tie ends at H + 5. The next contracts are to refuse a vote that the signer has cast already, so that an API that hides it cannot make him pay twice.
-- **Decision:** three equal votes become `latest`, for good, and all votes are cleared.
-- **Turns:** signer i (0–4) votes 10 s × ((i + H/5) mod 5) after its `ombred` got block H + 5, unless `latest` has reached H, and only if that `ombred` has `latest` on its main chain.
+- **Vote:** `vote(prev_hash, height, hash)` needs a signer, the hash of `latest` and a greater height. It replaces the signer's earlier vote, so a 2–2 tie ends at H + 5. The same vote again is refused, which costs nothing. So an API that hides it cannot make the signer pay twice.
+- **Decision:** three equal votes, two of them from signers [without a bond](#bonds), become `latest`, for good, and all votes are cleared.
+- **Turns:** signer i (0–4) votes 10 s × ((i + H/5) mod 5) after its `ombred` got block H + 5, unless `latest` has reached H, and only if that `ombred` has `latest` on its main chain. With two signers from outside, two of five rounds take a fourth vote.
 - **Signer:** one key for both chains, never rekeyed; believes two of three API operators.
 - **Node:** runs `--keep-alt-blocks` and stays connected to the other signers' nodes.
 - **Follow:** the signer hands each decision to its own `ombred` by `submit_checkpoint`, an RPC that needs `--checkpoint-signer` and an unrestricted port. There it is final or pending (below) at once, but no complete checkpoint: its signatures are still collected. With bonds this is [different](#the-contracts-word-is-not-enough).
 - **Check:** it signs a decision once that `ombred` has its block and `prev_hash` on the main chain, and never two blocks for one height. The same RPC takes the signature.
 - **Body**, 90 bytes, little-endian: `"OMBRNOT1"`, `list` u8, `network` u8 (0 main, 1 test, 2 stage), `height` u64, `hash`, `prev_height` u64, `prev_hash` (the decision before).
-- **Record:** the body, a count u8, then signer number u8 and Ed25519 signature for each, ascending. With three valid signatures it is a complete checkpoint.
+- **Record:** the body, a count u8, then signer number u8 and Ed25519 signature for each, ascending. With three valid signatures it is a complete checkpoint. With bonds, this takes [more](#bonds).
+
+### Two contracts
+
+Nobody can change a contract, so an old one keeps its rules. `ombre-checkpoint-signer` knows both programs, and the app ID says which one a contract must have:
+
+| | Version 1, `contract-1.teal` | Version 2, `contract.teal` |
+| :--- | :--- | :--- |
+| Contract | testnet's first list, `782320480` | all others: `create-contract` makes it |
+| Created by | `create(height, hash, signers)` | `create(height, hash, signers, exempt)` |
+| State of a signer | key, vote | key, a byte that is 1 without a bond, vote |
+| The same vote again | taken, and paid for | refused |
+| Decision | three equal votes | three equal votes, two of them without a bond |
+
+`vote` and `latest` are the same in both. Each time the signers read the contract, they compare its program, the five keys and who is exempt with their list.
 
 ## Between the nodes
 
 `NOTIFY_CHECKPOINT` (2011, up to 1 kB) carries one record. A node checks it in this order:
 
 1. Wrong format, or the peer's 61st record within a minute: close the connection.
-2. `list` not in force at this height, or not above the last complete checkpoint: ignore it.
-3. One or two signatures: ignore each that is above the node's tip, below its signer's last height, stored or alarmed before, or its signer's seventh new one within a minute.
+2. `list` not in force at this height, or not above the last complete checkpoint: ignore it. With bonds, the fourth and the fifth signature for this checkpoint are still taken and passed on, because [some need them](#rpc-and-ombre-exchange).
+3. If the checkpoint is not complete with these signatures and the known ones: ignore each that is above the node's tip, below its signer's last height, stored or alarmed before, or its signer's seventh new one within a minute.
 4. Invalid signature: block the peer for a day.
 5. Above its signer's last height: keep it, and pass on all signatures for this body.
 6. At its signer's last height: ignore it, but raise one alarm if the body is another one.
+
+So the signature that makes a checkpoint complete counts, whatever its signer has signed before. Otherwise a thief could sign for the top block all the time with a stolen key, and nobody would listen to the real signer any more. His own node raises an alarm when somebody signs for a higher block with his key.
 
 Handshake and 60-second sync state the height of the last complete checkpoint. Whoever has a newer one sends it at once, so new nodes get it right away. A complete one is:
 
@@ -85,7 +101,7 @@ If the last decision has more than 600 blocks on top, both in the contract and i
 `get_info` gets `checkpoint_height` and `checkpoint_hash` of the last final checkpoint, and `checkpoint_pending`, the height of a newer, pending one. `get_checkpoint` adds the `record`, the `app_id`, and the `signers`: for each one his `key`, whether he is `exempt` from a bond, whether his signature `counts` for the block at `height`, and if not, what is wrong with his `bond`. The question may name a `height`. Otherwise it is that of the last final checkpoint, or of the last block. For the exchange, a lock is final when:
 
 1. its block is at or under `checkpoint_height`; with somebody else's node, the block hashes from there to the checkpoint must link up;
-2. three signatures in `record` are valid under the exchange's own copy of the signer list, and [count](#bonds). For this the exchange asks its own node. With somebody else's node, only exempt signers count;
+2. three signatures in `record` are valid under the exchange's own copy of the signer list, and [count](#bonds), and two of them are from exempt signers. For this the exchange asks its own node. With somebody else's node, only exempt signers count, so it takes three of these. The last one may come some seconds later, or not at all while its signer is down;
 3. the contract's `latest`, or the decision before it, is this checkpoint. If not, the node is cut off. This check uses the exchange's proxy and can be switched off.
 
 ## Bonds
@@ -93,10 +109,10 @@ If the last decision has more than 600 blocks on top, both in the contract and i
 A signer from outside shows that he holds OMB in outputs that are at least 600 blocks old. The list names the sum, and the first one 5,000,000. Nobody can take them from him. But from the block in which he spends them, his signatures do not count any more, without a vote and without a release.
 
 - **List:** `number:first_height:app_id:threshold:bond:signer,signer,…`, with the bond in OMB, for eight signers at most. A signer is `KEY/exempt` or `KEY/ADDRESS/PROOF`. In a list without a bond, like testnet's, all are exempt.
-- **At least three exempt signers**, so at most two of five with a bond. Then no checkpoint is complete without an exempt key, and spent bonds cannot stop the checkpoints.
+- **At least three exempt signers**, so at most two of five with a bond. Then spent bonds cannot stop the checkpoints.
 - **Proof:** a `ReserveProofV2` for up to five outputs of a primary address, with the message `ombre-signer-bond:1:NETWORK:LIST:KEY`. `ombred` does not start if one is not for this address and message. It checks the rest as soon as it has the outputs. No output and no key image may be in a list twice, because the same coins make a good proof for two signers.
 - **A signature counts**, for a block at height H, if the outputs are from H − 600 or below, hold the bond together, and are not spent in a block up to H. This depends only on the chain up to H, so all nodes find the same.
-- **A checkpoint is complete** with three signatures that count. Nodes pass on the others, too, and punish nobody for them.
+- **A checkpoint is complete** with three signatures that count, two of them from exempt signers. So two signers from outside need two more keys, and not one, for a false checkpoint. Nodes pass on the other signatures, too, and punish nobody for them.
 
 ### Spent up to H, or after it
 
@@ -111,7 +127,7 @@ A signer from outside shows that he holds OMB in outputs that are at least 600 b
 
 Three exempt signatures make a complete checkpoint, as in a list without bonds. If it takes a signer with a bond, the three are only a **claim** until the node has their block. So no node ever goes back from a switch because of a bond.
 
-- **When the block is there**, on the main chain or in a branch, the node looks at the bonds on the chain that ends with it. If three signatures count, it switches to this chain if it has to. That checks the whole branch, as every switch does, and only then is the checkpoint complete.
+- **When the block is there**, on the main chain or in a branch, the node looks at the bonds on the chain that ends with it. If enough signatures count, it switches to this chain if it has to. That checks the whole branch, as every switch does, and only then is the checkpoint complete.
 - **What both chains share** is in the database. A key image is spent there if `spent_keys` has it and no block of the main chain above the fork spends it. If more than 10,000 blocks are above the fork, it counts as spent there.
 - **The branch** is read up to H, for the outputs and for the key images. The transactions of its blocks are in the pool. If the pool has forgotten one, nothing is decided yet: the node drops these blocks, and fetches them again.
 - **The height** that is signed must be the one of the block. With another one, the node would look at the wrong part of the chain.
@@ -122,12 +138,13 @@ Three exempt signatures make a complete checkpoint, as in a list without bonds. 
 
 ### The contract's word is not enough
 
-The contract counts votes and knows nothing of bonds. Without bonds, a signer's `ombred` follows every decision, and then he signs it. If it were so with bonds, two outsiders who have spent theirs and somebody with one stolen key could decide on a block of their own chain, and the honest signers would lead all nodes there. So under a list with bonds:
+The contract knows who has to hold a bond, but not whether he still does. Without bonds, a signer's `ombred` follows every decision, and then he signs it. If it were so with bonds, an outsider who has spent his and somebody with two stolen keys could decide on a block of their own chain, and the honest signers would lead all nodes there. So under a list with bonds:
 
-- **`ombred` follows signatures**, and nothing else. `submit_checkpoint` says `pending` until three of them count.
+- **`ombred` follows signatures**, and nothing else. `submit_checkpoint` says `pending` until enough of them count.
 - **A signer signs** if his `ombred` has the block and `prev_hash` on its main chain, or if he has voted for this block himself. In a fork, his `ombred` may have left it since.
 - **A signer with a bond votes** only while his `ombred` says that it counts.
-- **What remains:** three keys that do not count can still stop the checkpoints with a wrong decision, until a release brings a new list. But they lead no node anywhere.
+- **What remains:** two stolen exempt keys and an outsider without his bond can stop the checkpoints with a wrong decision, until a release brings a new list. But they lead no node anywhere.
+- **One stolen exempt key and both outsiders** decide nothing, and the three exempt signers go on without them. But the thief can also take over the Algorand account that belongs to the stolen key. If both outsiders keep quiet then, two votes are left, and the checkpoints wait for a new list.
 
 ### What it means for signers
 
@@ -135,10 +152,10 @@ Any payment from these outputs ends the bond. So a signer takes a new wallet for
 
 ## Failures and keys
 
-- **Three signers or Algorand down:** the chain runs on, and swaps wait. After 600 blocks, the limit and the rule for a long pause hold.
+- **Three signers or Algorand down:** the chain runs on, and swaps wait. With bonds, two exempt signers are enough for this. After 600 blocks, the limit and the rule for a long pause hold.
 - **A false branch wins** with two stolen keys and one signer cut off on it: all nodes switch to it, since refusing could end all checkpoints. About ten blocks are undone, but nobody who waited for a checkpoint loses.
 - **Decided block held back:** honest signers wait, and nodes stay put until it comes.
-- **3 of 5, not 4 of 5:** three stolen keys decide alone, but two dead signers stop no swap.
+- **3 of 5, not 4 of 5:** three stolen keys decide alone, but two dead signers stop no swap, as long as two exempt ones are left.
 - **At launch** one person runs all five, at different providers, and `README.md` says so.
 - **New keys:** a release adds the next list (number, first height, app ID, threshold, keys) two weeks ahead, or after a theft right behind the last good checkpoint. The old list ends there, and `ombred` drops a stored checkpoint of the old list from that height on.
 - **No time lock:** it cannot take the place of a bond, because nodes refuse any `unlock_time`.

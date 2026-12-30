@@ -9,7 +9,9 @@
 # contract's own bytes. It tries:
 #   1. source: the changes are in place, and the contract's bytes belong to its source;
 #   2. the unit tests of the commit pass;
-#   3. the contract: who may vote for what, and that nobody can change it, delete it or go too deep into its budget;
+#   3. the contract: who may vote for what, and that nobody can change it, delete it or go too deep into its budget. This is
+#      its first version, which testnet has. Since commit 3.27, create-contract makes the second one, and the rest of this
+#      check goes on with that;
 #   4. the program's options, its key file, and certificates that must not be accepted;
 #   5. ombred: a wrong signature changes nothing at all;
 #   6. five signers, each with a node, and three API operators for each: creating the contract, votes, signatures;
@@ -27,7 +29,7 @@ if sys.version_info < (3, 15):
 sys.dont_write_bytecode = True
 import argparse, http.server, json, os, re, shutil, signal, ssl, stat, subprocess, tempfile, threading, time
 import urllib.request
-from algorand import CLEAR, Chain, Key, Operator, Refused, address, assemble, b64, run, sha, signed
+from algorand import CLEAR, Chain, Key, Operator, Refused, address, assemble, b64, programs, run, sha, signed
 
 p = argparse.ArgumentParser()
 p.add_argument("bin", nargs="?", default="build/release/bin", help="release programs")
@@ -36,7 +38,7 @@ args = p.parse_args()
 BIN = os.path.abspath(args.bin)
 UNIT = os.path.abspath(os.path.join(args.build, "tests", "unit_tests", "unit_tests"))
 FOLDER = "src/checkpoint_signer"
-SOURCE, BYTES, LOGIC, API = (f"{FOLDER}/{name}" for name in ("contract.teal", "contract.h", "signer.cpp", "api.cpp"))
+SOURCE, BYTES, LOGIC, API = (f"{FOLDER}/{name}" for name in ("contract-1.teal", "contract.h", "signer.cpp", "api.cpp"))
 CLASS, NODE, RPC_SERVER = "src/checkpoints/signed_checkpoints.cpp", "src/cryptonote_core/cryptonote_core.cpp", "src/rpc/core_rpc_server.cpp"
 UNIT_TESTS = "checkpoint_signer*:signed_checkpoints*"
 UNIT_FILES = LOGIC, API, BYTES, f"{FOLDER}/algorand.cpp", CLASS, "tests/unit_tests/checkpoint_signer.cpp", "tests/unit_tests/signed_checkpoints.cpp"
@@ -355,9 +357,9 @@ try:
         if (n := text(path).count(s)) != 1
     ]
     check(f"source: the {len(CHANGES)} files that matter most are as they should be", not problems, "; ".join(problems[:3]))
-    said = text(BYTES)
-    ok = "".join(re.findall(r'^    "([0-9a-f]+)";?$', said, re.M)) == CODE.hex() and f'CLEAR_PROGRAM[] = "{CLEAR.hex()}"' in said
-    check("the program holds exactly the contract that contract.teal describes", ok, f"{len(CODE)} bytes")
+    held = programs(text(BYTES))
+    ok = held["FIRST_CONTRACT_PROGRAM"] == CODE and held["CLEAR_PROGRAM"] == CLEAR
+    check("the program holds exactly the contract that contract-1.teal describes", ok, f"{len(CODE)} bytes")
     ok = [sha(name.encode())[:4] == first for name, first in METHODS.items()] == [True, True] and VOTE and CREATE
     check("the names of its two methods are the ones of Algorand's standard", ok, ", ".join(METHODS))
     built = [f"{BIN}/{name}" for name in ("ombred", "ombre-checkpoint-signer")]
@@ -441,7 +443,7 @@ try:
     found = re.search(r"Signer list 1: (1:0:(\d+):3:\S+)", said)
     LIST, APP = (found[1], int(found[2])) if found else ("", 0)
     app = CHAIN.state["apps"].get(APP, {})
-    ok = code == 0 and app and (app["approval"], app["clear"]) == (CODE, CLEAR) and LIST.endswith(PUBLIC)
+    ok = code == 0 and app and (app["approval"], app["clear"]) == (held["CONTRACT_PROGRAM"], CLEAR) and LIST.endswith(PUBLIC)
     ok = ok and app["state"][b"latest"] == bytes(8) + bytes.fromhex(node.block(0)[1]) + bytes(40)
     check("then it creates the contract, which starts with the first block", ok, f"app ID {APP}")
     node.stop()
