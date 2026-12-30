@@ -32,8 +32,11 @@ ombre-wallet-cli --testnet --generate-new-wallet testnet-wallet
 ombred --testnet --start-mining <YOUR_TESTNET_ADDRESS> --mining-threads 2
 ```
 
-All nodes refuse blocks that are dated before the start, so whoever mines earlier
-works for nothing. Mined coins can be spent after 60 blocks, about an hour.
+You can start mining before the launch. The miner waits for block 1, which holds
+the claims and comes at the start, and then begins with block 2. A pool says
+`Block not accepted` until then, and goes on by itself, too. Nobody gets ahead by
+mining earlier, because all nodes refuse blocks that are dated before the start.
+Mined coins can be spent after 60 blocks, about an hour.
 
 Block 1 pays claims, as mainnet's will, but these are invented. Four of them
 belong to test wallets whose keys are public (`synthetic_testnet_keys` in

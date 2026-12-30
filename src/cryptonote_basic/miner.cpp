@@ -109,6 +109,7 @@ namespace cryptonote
     m_diffic(0),
     m_thread_index(0),
     m_phandler(phandler),
+    m_nettype(UNDEFINED),
     m_gbh(gbh),
     m_height(0),
     m_threads_active(0),
@@ -181,6 +182,12 @@ namespace cryptonote
     return true;
   }
   //-----------------------------------------------------------------------------------------------------
+  // Ombre: where block 1 has to hold the claims, nobody can mine it. The miner waits for it and begins with block 2.
+  bool miner::is_claims_block(uint64_t height) const
+  {
+    return height == 1 && m_nettype != FAKECHAIN && !get_config(m_nettype).BLOCK1_CLAIMS_TX_HASH.empty();
+  }
+  //-----------------------------------------------------------------------------------------------------
   bool miner::on_idle()
   {
     m_update_block_template_interval.do_call([&](){
@@ -234,6 +241,11 @@ namespace cryptonote
       return;
 
     uint64_t now = epee::misc_utils::get_ns_count();
+    if (is_claims_block(m_height)) // there is nothing to measure yet
+    {
+      m_threads_autodetect.back() = {now, m_total_hashes};
+      return;
+    }
     uint64_t dt = now - m_threads_autodetect.back().first;
     if (dt < AUTODETECT_WINDOW * 1000000000ull)
       return;
@@ -296,6 +308,7 @@ namespace cryptonote
   //-----------------------------------------------------------------------------------------------------
   bool miner::init(const boost::program_options::variables_map& vm, network_type nettype)
   {
+    m_nettype = nettype;
     if(command_line::has_arg(vm, arg_extra_messages))
     {
       std::string buff;
@@ -393,6 +406,9 @@ namespace cryptonote
     }
 
     request_block_template();//lets update block template
+    if (is_claims_block(m_height))
+      MGINFO_YELLOW("Nobody can mine block 1, because it holds the claims. The miner waits for it and begins with block 2. Launch: "
+          << tools::get_human_readable_timestamp(get_config(m_nettype).LAUNCH_TIMESTAMP) << " UTC");
 
     m_stop = false;
     m_thread_index = 0;
@@ -584,6 +600,12 @@ namespace cryptonote
       }
 
       m_gbh(b, height, NULL, tools::get_max_concurrency(), h);
+
+      if (is_claims_block(height)) // this hash has prepared RandomX, so that block 2 can begin at once
+      {
+        misc_utils::sleep_no_w(500);
+        continue;
+      }
 
       if(check_hash(h, local_diff))
       {

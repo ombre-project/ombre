@@ -1940,6 +1940,7 @@ namespace cryptonote
     static constexpr unsigned int max_blocks_checked = 150;
 
     const time_t now = time(NULL);
+    const time_t launch = get_config(m_nettype).LAUNCH_TIMESTAMP;
     const std::vector<time_t> timestamps = m_blockchain_storage.get_last_block_timestamps(max_blocks_checked);
 
     static const unsigned int seconds[] = { 5400, 3600, 1800, 1200, 600 };
@@ -1947,6 +1948,8 @@ namespace cryptonote
     {
       unsigned int b = 0;
       const time_t time_boundary = now - static_cast<time_t>(seconds[n]);
+      if (time_boundary < launch) // Ombre: there were no blocks before the launch, so too few of them mean nothing
+        continue;
       for (time_t ts: timestamps) b += ts >= time_boundary;
       const double p = probability(b, seconds[n] / DIFFICULTY_TARGET_V2);
       MDEBUG("blocks in the last " << seconds[n] / 60 << " minutes: " << b << " (probability " << p << ")");

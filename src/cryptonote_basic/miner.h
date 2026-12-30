@@ -105,6 +105,7 @@ namespace cryptonote
   private:
     bool worker_thread();
     bool request_block_template();
+    bool is_claims_block(uint64_t height) const;
     void  merge_hr();
     void  update_autodetection();
     
@@ -124,7 +125,7 @@ namespace cryptonote
     std::atomic<uint32_t> m_template_no;
     std::atomic<uint32_t> m_starter_nonce;
     difficulty_type m_diffic;
-    uint64_t m_height;
+    std::atomic<uint64_t> m_height;
     std::atomic<uint32_t> m_thread_index;
     volatile uint32_t m_threads_total;
     std::atomic<uint32_t> m_threads_active;
@@ -134,6 +135,7 @@ namespace cryptonote
     std::list<boost::thread> m_threads;
     epee::critical_section m_threads_lock;
     i_miner_handler* m_phandler;
+    network_type m_nettype;
     get_block_hash_t m_gbh;
     account_public_address m_mine_address;
     epee::math_helper::once_a_time_seconds<5> m_update_block_template_interval;
