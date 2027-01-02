@@ -111,8 +111,17 @@ def logged(path, text, before, n=1):
 def height():
     return result(PORT, "get_info")["height"]
 
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while not all(tx["relayed"] for tx in post(PORT, "get_transaction_pool", {}).get("transactions", [])):
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
+
 def mine_to(target):
     """Adds blocks that pay a key nobody holds until the chain has `target` blocks."""
+    wait_for_pool()
     h = height()
     while h < target:
         t = result(PORT, "get_block_template", {"wallet_address": BURN_ADDRESS, "reserve_size": 0})

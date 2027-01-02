@@ -3,8 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.12a check, version 3 (later commits list their unit tests in the CMake file too, so part 1 looks there for
-# 3.12a's line only). Standard library only; needs Python 3.15 or newer, and the C compiler the build uses (cc).
+# Commit 3.12a check, version 4 (later commits list their unit tests in the CMake file too, so part 1 looks there for
+# 3.12a's line only; and it knows what commit 3.30 changed in db_lmdb.cpp). Standard library only; needs Python 3.15 or
+# newer, and the C compiler the build uses (cc).
 # Legacy Ombre's daemon (1.x) and Ombre's keep their database in the same folder, <data folder>/lmdb, and both use
 # ~/.ombre as the default data folder. Legacy Ombre's database is LMDB version 1; every Ombre database starts at
 # version 5. Since the chain identity commit, BlockchainLMDB::open() refuses an older database instead of migrating
@@ -135,6 +136,15 @@ DB_EDITS = (  # (upstream text, Ombre's text), each found exactly once in upstre
     (LATER, LATER + FALLBACK),
     ('MFATAL("Please run monerod once to convert the database.");',
      'MFATAL("Please run ombred once to convert the database.");'),
+    # commit 3.30: readers go on while the database grows
+    ("void lmdb_resized(MDB_env *env, int isactive)\n{\n",
+     "void lmdb_resized(MDB_env *env, int isactive)\n{\n"
+     "  // Ombre: give up our own place before we ask for the gate. Another thread may hold the gate already, for the same\n"
+     "  // reason, and wait until no transaction is active.\n"
+     "  if (isactive)\n    mdb_txn_safe::increment_txns(-1);\n"),
+    ("  uint64_t old = mei.me_mapsize;\n\n  if (isactive)\n    mdb_txn_safe::increment_txns(-1);\n",
+     "  uint64_t old = mei.me_mapsize;\n\n"),
+    ("    lmdb_resized(mdb_txn_env(txn), 0);\n", "    lmdb_resized(mdb_txn_env(txn), 1);\n"),
 )
 
 def check(name, ok, detail=""):

@@ -65,6 +65,14 @@ public:
         wallet.m_blockchain.push_back(crypto::rand<crypto::hash>());
     }
 
+    static std::vector<crypto::hash> chain(const tools::wallet2 &wallet)
+    {
+        std::vector<crypto::hash> hashes;
+        for (size_t height = wallet.m_blockchain.offset(); height < wallet.m_blockchain.size(); ++height)
+            hashes.push_back(wallet.m_blockchain[height]);
+        return hashes;
+    }
+
     static uint64_t pool_query_time(const tools::wallet2 &wallet)
     {
         return wallet.m_pool_info_query_time;
@@ -897,4 +905,96 @@ TEST(wallet_pool, retries_full_pool_after_block_parse_failure)
     EXPECT_EQ(2, queries);
     EXPECT_EQ(1, callback.pool_receipts);
     EXPECT_EQ(2, wallet_pool_test::pool_query_time(w));
+}
+
+// Ombre: the wallet checks a whole answer before it changes anything. Before Monero's fix 274b56ae9 it first undid its
+// own blocks, took the new ones up to the faulty one, and only then gave up.
+TEST(wallet_pool, wrong_output_indices_change_nothing)
+{
+    std::vector<cryptonote::block> blocks;
+    cryptonote::transaction payment;                        // in block 2
+    enum { NOTHING, MINERS_OUTPUT, PAYMENT, WHOLE_LIST } wrong = NOTHING;
+    const auto reply = [&](const cryptonote::COMMAND_RPC_GET_BLOCKS_FAST::request &,
+        cryptonote::COMMAND_RPC_GET_BLOCKS_FAST::response &response)
+    {
+        response.current_height = blocks.size();
+        for (const auto &block : blocks)
+            add_refresh_block(response, block);
+        if (blocks.size() < 3)
+            return;
+        response.blocks.back().txs.push_back({cryptonote::tx_to_blob(payment), crypto::null_hash});
+        auto &indices = response.output_indices.back().indices;
+        indices.push_back({{5}});
+        if (wrong == MINERS_OUTPUT)
+            indices[0].indices.push_back(7);
+        else if (wrong == PAYMENT)
+            indices[1].indices.clear();
+        else if (wrong == WHOLE_LIST)
+            indices.pop_back();
+    };
+    tools::wallet2 w(cryptonote::MAINNET, 1, true,
+        std::unique_ptr<epee::net_utils::http::http_client_factory>(new pool_http_client_factory(reply)));
+    wallet_pool_test::prepare_refresh(w);
+    const auto &address = w.get_account().get_keys().m_account_address;
+    cryptonote::account_base other;
+    other.generate();
+
+    blocks.push_back(wallet_pool_test::genesis(w));
+    blocks.push_back(make_refresh_block(1, cryptonote::get_block_hash(blocks[0]), address));
+    uint64_t fetched = 0;
+    bool received = false;
+    w.refresh(true, 0, fetched, received);
+    const uint64_t money = w.balance_all(true);
+    const std::vector<crypto::hash> chain = wallet_pool_test::chain(w);
+    ASSERT_LT(0, money);
+    ASSERT_EQ(2, chain.size());
+
+    // the node has another block 1, for somebody else, and sends a wrong number of indices for block 2
+    blocks.pop_back();
+    for (uint64_t height = 1; height < 3; ++height)
+        blocks.push_back(make_refresh_block(height, cryptonote::get_block_hash(blocks.back()), other.get_keys().m_account_address));
+    payment = make_pool_payment(w);
+    blocks.back().tx_hashes.push_back(cryptonote::get_transaction_hash(payment));
+    blocks.back().invalidate_hashes();
+    for (const auto fault : {MINERS_OUTPUT, PAYMENT, WHOLE_LIST})
+    {
+        wrong = fault;
+        EXPECT_THROW(w.refresh(true, 0, fetched, received), tools::error::wallet_internal_error) << fault;
+        EXPECT_EQ(money, w.balance_all(true)) << fault;
+        EXPECT_EQ(chain, wallet_pool_test::chain(w)) << fault;
+    }
+
+    wrong = NOTHING;
+    w.refresh(true, 0, fetched, received);
+    EXPECT_EQ(8, w.balance_all(true));
+    EXPECT_EQ(3, wallet_pool_test::chain(w).size());
+}
+
+// An output of a kind that the wallet does not know, or with amounts that add up to more than there can be, ended the
+// refresh at that block, again and again. Now the wallet leaves such an output out (Monero's fix c2edda1ea).
+TEST(wallet_pool, outputs_that_cannot_be_read_are_left_out)
+{
+    for (const bool unknown_kind : {true, false})
+    {
+        tools::wallet2 w(cryptonote::MAINNET, 1, true);
+        w.set_offline(true);
+        w.generate("", "");
+        auto tx = make_pool_payment(w, 2);
+        if (unknown_kind)
+            tx.vout[1].target = cryptonote::txout_to_script{};
+        else
+            tx.vout[1].amount = std::numeric_limits<uint64_t>::max() - 1;
+        EXPECT_NO_THROW(wallet_pool_test::scan_transaction(w, tx));
+        EXPECT_EQ(8, w.balance_all(true));
+    }
+}
+
+// A wallet that asks for the password at each payment, in a program that has no way to ask (Monero's fix e748e4e68).
+TEST(wallet_pool, no_way_to_ask_for_the_password)
+{
+    tools::wallet2 w(cryptonote::MAINNET, 1, false);
+    w.set_offline(true);
+    w.generate("", "");
+    const auto tx = make_pool_payment(w);
+    EXPECT_THROW(wallet_pool_test::scan_transaction(w, tx), tools::error::password_needed);
 }

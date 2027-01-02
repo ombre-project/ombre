@@ -128,6 +128,14 @@ def rejected(port, blob_hex, log, text):
 def header(port, height):
     return result(port, "get_block_header_by_height", {"height": height})["block_header"]
 
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while not all(tx["relayed"] for tx in post(PORT, "get_transaction_pool", {}).get("transactions", [])):
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
+
 def template(port, wallet_address, prev=None):
     params = {"wallet_address": wallet_address, "reserve_size": 0}
     if prev:
@@ -499,6 +507,7 @@ try:
           rejected(PORT, block1(tx["blob"], L - 3, gid, [bytes.fromhex(txid)]).hex(), blog, BESIDES)
           and alt_chains() == [] and pool() == [txid] and height() == 63)
 
+    wait_for_pool()
     tn = template(PORT, burn)
     ok = submit_id(PORT, tn["blocktemplate_blob"]) is not None
     in_block = result(PORT, "get_block", {"height": 63}).get("tx_hashes", []) if ok else []

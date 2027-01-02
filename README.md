@@ -5,7 +5,7 @@ Copyright (c) 2014-2026, The Monero Project
 
 > **Status:** In development. The public testnet starts on **3 January 2027 at 10:00 UTC**: `ombred --testnet` joins it, and one person runs all five of its checkpoint signers. See [docs/TESTNET.md](docs/TESTNET.md). There is no public mainnet yet: it has no seed nodes and uses a year-2100 launch placeholder, so no block after Block 1 can be mined on mainnet until launch. The mainnet node, wallet, and mining commands below apply after launch.
 
-**Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5` and twenty-one later fixes.
+**Ombre (`OMB`)** is a lightweight, fast, private, and untraceable Proof-of-Work cryptocurrency built as a clean, from-scratch rebuild on **Monero `v0.18.5.4` ("Fluorine Fermi")**. It also carries the fixes of Monero `v0.18.5.5` and forty later fixes.
 
 Continuing the original Ombre mission—a fast **60-second** privacy coin with **no ICO, no developer premine, and no masternodes**—**Ombre "Phoenix" `v2.0.0`** upgrades the protocol to modern Monero cryptography (RingCT, Bulletproofs+, View Tags, CLSAG, RandomX) while removing the legacy 1.x development tax completely so **100% of mined block rewards go to miners**. Block 1 only re-issues the balances of verified legacy Ombre 1.x holders; legacy 1.x dev-fund addresses are excluded.
 
@@ -241,7 +241,7 @@ All 15 compiled binaries appear in `build/release/bin/`: `ombred`, `ombre-wallet
 ### Hardware & Operational Requirements
 
 * **System clock:** Keep NTP active (`systemd-timesyncd` or `chrony`). Ombre enforces a strict **10-minute future-timestamp limit**.
-* **Non-mining full node:** 64-bit CPU, **1 GB+ RAM** (uses 256 MiB RandomX light cache), SSD recommended. Pass `--prune-blockchain` to reduce disk footprint by roughly two-thirds.
+* **Non-mining full node:** 64-bit CPU, **1 GB+ RAM** (uses 256 MiB RandomX light cache), SSD recommended. Pass `--prune-blockchain` to reduce disk footprint by roughly two-thirds, but not on a seed node: a new node cannot get the whole chain from pruned nodes alone.
 * **Solo-mining node (fast mode):** **4 GB+ RAM** (8 GB+ recommended for the 2,080 MiB RandomX `"OmbreRX1"` dataset), CPU with AES-NI and 2 MiB L3 cache per mining thread.
 
 ### Create a Mainnet Wallet

@@ -3,8 +3,8 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.16 check, version 2 (it waits until ombred can put the first payment into a block). Standard library only;
-# needs Python 3.15 or newer.
+# Commit 3.16 check, version 3 (version 2 waits until ombred can put the first payment into a block; version 3 leaves
+# out the tests that commit 3.30 added at the end of wallet_pool.cpp). Standard library only; needs Python 3.15 or newer.
 # Commit 3.16 brings four wallet fixes by woodser to Ombre. Monero's 0.18 releases up to v0.18.5.5 do not have them;
 # its master has the first three, by pull requests #11428, #11381 and #11603, and the fourth is proposed as #11665:
 #   - the reader of old wallet caches (and of the peer list) checks the length that a file gives for its signature
@@ -56,6 +56,13 @@ WOODSER_POOL_TEST = "c6a1b9f9bc7ff04781769a9232be10e6beb5d16a"      # its git bl
 UPSTREAM_BLOCK = "        block.major_version = 1;\n        block.minor_version = 1;\n"
 OMBRE_BLOCK = ("        // Ombre runs version 16 from block 1, and its wallet refuses a block 1 of any other version\n"
                "        block.major_version = 16;\n        block.minor_version = 16;\n")
+# what commit 3.30 added to that file: three tests from this line on, and a function for one of them
+LATER_TESTS = "\n// Ombre: the wallet checks a whole answer before it changes anything."
+LATER_FUNCTION = (
+    "    static std::vector<crypto::hash> chain(const tools::wallet2 &wallet)\n    {\n"
+    "        std::vector<crypto::hash> hashes;\n"
+    "        for (size_t height = wallet.m_blockchain.offset(); height < wallet.m_blockchain.size(); ++height)\n"
+    "            hashes.push_back(wallet.m_blockchain[height]);\n        return hashes;\n    }\n\n")
 # file: (what the fixes put there, what they removed)
 FIXES = {
     ARCHIVE: (("        std::size_t l;\n        load(l);\n"
@@ -232,9 +239,10 @@ try:
     check("source: the time of the last pool list goes back to 0 only in set_daemon and reset_pool_info_query_time, "
           "which lock the node's connection", resets == ["set_daemon", "reset_pool_info_query_time"], ", ".join(resets))
     pool_test = open(POOL_TEST, "rb").read()
-    blob = blob_id(pool_test.replace(OMBRE_BLOCK.encode(), UPSTREAM_BLOCK.encode()))
-    check(f"source: {POOL_TEST} is woodser's file, with only its blocks' version changed to Ombre's",
-          pool_test.count(OMBRE_BLOCK.encode()) == 1 and blob == WOODSER_POOL_TEST, f"without the change: {blob[:12]}")
+    first = pool_test.split(LATER_TESTS.encode())[0].replace(LATER_FUNCTION.encode(), b"")
+    blob = blob_id(first.replace(OMBRE_BLOCK.encode(), UPSTREAM_BLOCK.encode()))
+    check(f"source: {POOL_TEST} is woodser's file, with only its blocks' version changed to Ombre's, and later tests behind it",
+          first.count(OMBRE_BLOCK.encode()) == 1 and blob == WOODSER_POOL_TEST, f"without the changes: {blob[:12]}")
     fixed = (ARCHIVE, WALLET2, WALLET2_H)
     for path, files in ((f"{BIN}/ombre-wallet-rpc", fixed), (f"{BIN}/ombre-wallet-cli", fixed),
                         (UNIT, (*fixed, POOL_TEST, REFRESH_TEST))):

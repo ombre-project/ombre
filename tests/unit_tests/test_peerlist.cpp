@@ -32,7 +32,9 @@
 
 #include "gtest/gtest.h"
 
+#include "common/pruning.h"
 #include "common/util.h"
+#include "cryptonote_config.h"
 #include "p2p/net_peerlist.h"
 #include "net/net_utils_base.h"
 
@@ -82,6 +84,26 @@ TEST(peer_list, merge_peer_lists)
   plm.init(nodetool::peerlist_types{}, false);
   std::vector<nodetool::peerlist_entry> outer_bs;
 #define ADD_NODE_TO_PL(ip_, port_, id_, timestamp_) {  nodetool::peerlist_entry ple; epee::string_tools::get_ip_int32_from_string(ple.adr.ip, ip_); ple.last_seen = timestamp_; ple.adr.port = port_; ple.id = id_;outer_bs.push_back(ple);}  
+}
+
+// A peer that prunes its blocks tells everybody which ones it keeps. When it stops that, or keeps others, the newest
+// word counts. A list of peers we have not seen ourselves kept the first one forever (Monero's fix a869b61fc).
+TEST(peer_list, a_gray_peer_that_has_stopped_pruning)
+{
+  nodetool::peerlist_manager peers;
+  ASSERT_TRUE(peers.init(nodetool::peerlist_types{}, false));
+  nodetool::peerlist_entry peer{};
+  peer.adr = epee::net_utils::ipv4_network_address{MAKE_IP(1, 2, 3, 4), 48080};
+  peer.id = 5;
+  nodetool::peerlist_entry known{};
+  for (const uint32_t seed : {tools::make_pruning_seed(3, CRYPTONOTE_PRUNING_LOG_STRIPES), tools::make_pruning_seed(4, CRYPTONOTE_PRUNING_LOG_STRIPES), 0u})
+  {
+    peer.pruning_seed = seed;
+    ASSERT_TRUE(peers.append_with_peer_gray(peer));
+    ASSERT_EQ(1u, peers.get_gray_peers_count());
+    ASSERT_TRUE(peers.get_gray_peer_by_index(known, 0));
+    EXPECT_EQ(seed, known.pruning_seed);
+  }
 }
 
 namespace

@@ -35,6 +35,7 @@
 #include "gtest/gtest.h"
 
 #include <boost/filesystem.hpp>
+#include <algorithm>
 #include <cstdint>
 
 // upstream's testnet test wallets, with Ombre's testnet prefix 85
@@ -358,6 +359,66 @@ TEST(multisig, reload_after_intermediate_exchange)
       reopened.get_account().get_public_address_str(cryptonote::TESTNET));
   }
   reopened.deinit();
+}
+
+// Ombre: a transaction that was made before a reorganization can name an output which the wallet no longer has. The
+// wallet then wrote behind the end of its list of outputs (Monero's fix f662996b3).
+TEST(multisig, an_output_that_a_reorg_has_removed)
+{
+  tools::wallet2 wallet;
+  make_wallet(0, wallet);
+  ASSERT_EQ(0u, wallet.get_num_transfer_details());
+  tools::wallet2::multisig_tx_set txs;
+  txs.m_ptx.emplace_back();
+  txs.m_ptx[0].selected_transfers.push_back(0);
+  txs.m_ptx[0].construction_data.selected_transfers.push_back(0);
+  EXPECT_THROW(wallet.save_multisig_tx(txs), tools::error::wallet_internal_error);
+}
+
+// Ombre: the last signer of a 2-of-3 wallet sends a key of his own, instead of the one that he shares with signer 1.
+// Whoever used --force-update-use-with-caution did not notice, and his wallet's key had one share too many, which only
+// the last signer knows (Monero's fix c5f0939b1). In a 2-of-4 wallet, another round of keys follows after this one.
+TEST(multisig, a_key_that_only_one_signer_has)
+{
+  const auto secret = [] { return rct::rct2sk(rct::skGen()); };
+  const auto pub = [](const crypto::secret_key &key) { crypto::public_key p; EXPECT_TRUE(crypto::secret_key_to_public_key(key, p)); return p; };
+  for (const size_t signers_total : {3, 4})
+  {
+    std::vector<crypto::secret_key> keys;
+    std::vector<crypto::public_key> signers;
+    std::vector<multisig::multisig_account> accounts;
+    std::vector<multisig::multisig_kex_msg> first, second;
+    for (size_t i = 0; i < signers_total; ++i)
+    {
+      keys.push_back(secret());
+      accounts.emplace_back(keys[i], secret());
+      signers.push_back(accounts[i].get_base_pubkey());
+      first.emplace_back(accounts[i].get_next_kex_round_msg());
+    }
+    for (auto &account : accounts)
+    {
+      account.initialize_kex(2, signers, first);
+      second.emplace_back(account.get_next_kex_round_msg());
+    }
+    const std::vector<crypto::public_key> of_1 = second[1].get_msg_pubkeys();
+    std::vector<crypto::public_key> of_last = second.back().get_msg_pubkeys();
+    size_t replaced = 0;
+    for (auto &key : of_last)
+      if (std::find(of_1.begin(), of_1.end(), key) != of_1.end())
+      {
+        key = pub(secret());
+        ++replaced;
+      }
+    ASSERT_EQ(1u, replaced);
+    std::vector<multisig::multisig_kex_msg> with_own_key = second;
+    with_own_key.back() = multisig::multisig_kex_msg{2, keys.back(), of_last, crypto::null_skey};
+    for (const bool force : {false, true})
+    {
+      multisig::multisig_account account = accounts[0], other = accounts[0];
+      EXPECT_NO_THROW(account.kex_update(second, force));
+      EXPECT_THROW(other.kex_update(with_own_key, force), std::exception) << signers_total << " signers, force " << force;
+    }
+  }
 }
 
 TEST(multisig, make_2_4)

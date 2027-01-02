@@ -502,6 +502,10 @@ void mdb_txn_safe::increment_txns(int i)
 
 void lmdb_resized(MDB_env *env, int isactive)
 {
+  // Ombre: give up our own place before we ask for the gate. Another thread may hold the gate already, for the same
+  // reason, and wait until no transaction is active.
+  if (isactive)
+    mdb_txn_safe::increment_txns(-1);
   mdb_txn_safe::prevent_new_txns();
 
   MGINFO("LMDB map resize detected.");
@@ -511,8 +515,6 @@ void lmdb_resized(MDB_env *env, int isactive)
   mdb_env_info(env, &mei);
   uint64_t old = mei.me_mapsize;
 
-  if (isactive)
-    mdb_txn_safe::increment_txns(-1);
   mdb_txn_safe::wait_no_active_txns();
   if (isactive)
     mdb_txn_safe::increment_txns(1);
@@ -543,7 +545,7 @@ inline int lmdb_txn_renew(MDB_txn *txn)
 {
   int res = mdb_txn_renew(txn);
   if (res == MDB_MAP_RESIZED) {
-    lmdb_resized(mdb_txn_env(txn), 0);
+    lmdb_resized(mdb_txn_env(txn), 1);
     res = mdb_txn_renew(txn);
   }
   return res;

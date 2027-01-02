@@ -36,6 +36,7 @@ struct node_outputs
   uint64_t count;
   std::map<uint64_t, rct::ctkey> outputs;
   places asked;
+  uint64_t rules_start = 0;          // the first block of every version of the rules
 
   const rct::ctkey &at(uint64_t place)
   {
@@ -57,8 +58,9 @@ public:
       const epee::net_utils::http::fields_list &) override
   {
     response.m_response_code = 200;
-    if (uri == "/json_rpc") // get_info
-      response.m_body = "{\"jsonrpc\": \"2.0\", \"id\": \"0\", \"result\": {\"status\": \"OK\", \"height\": " + std::to_string(node.count) + "}}";
+    if (uri == "/json_rpc") // get_info, or hard_fork_info
+      response.m_body = "{\"jsonrpc\": \"2.0\", \"id\": \"0\", \"result\": {\"status\": \"OK\", \"height\": " + std::to_string(node.count)
+          + ", \"earliest_height\": " + std::to_string(node.rules_start) + "}}";
     else if (uri == "/get_outs.bin")
     {
       cryptonote::COMMAND_RPC_GET_OUTPUTS_BIN::request request = AUTO_VAL_INIT(request);
@@ -116,6 +118,11 @@ public:
     keys = {rct::pkGen(), rct::commit(output.m_amount, output.m_mask)};
     output.m_tx.vout.emplace_back();
     cryptonote::set_tx_out(0, rct::rct2pk(keys.dest), false, {}, output.m_tx.vout.back());
+  }
+
+  static std::pair<uint64_t, uint64_t> ring_sizes(tools::wallet2 &wallet)
+  {
+    return {wallet.get_min_ring_size(), wallet.get_max_ring_size()};
   }
 
   static crypto::key_image key_image(const tools::wallet2 &wallet, size_t output)
@@ -245,4 +252,23 @@ TEST_F(wallet_rings, known_rings_on_a_young_chain)
   }
   EXPECT_EQ(known, wallet_accessor_test::make_rings(*wallet, node, 3));
   EXPECT_EQ(3, std::count(node.asked.begin(), node.asked.end(), 0));
+}
+
+// Ombre's networks have rings of 16 from block 1 on. The wallet used to ask the node since when: a node that answered
+// "not yet" got a transaction with fewer decoys, or with none, and so learned which output was spent. The network
+// refuses such a transaction, but by then the node has seen it (Monero's fix 42b4437fc). Here, the node says of every
+// version that it is far away.
+TEST_F(wallet_rings, no_node_can_ask_for_smaller_rings)
+{
+  node.rules_start = 1000000000;
+  for (const auto network : {cryptonote::MAINNET, cryptonote::TESTNET, cryptonote::STAGENET})
+  {
+    wallet.reset(new tools::wallet2(network, 1, true,
+        std::unique_ptr<epee::net_utils::http::http_client_factory>(new outputs_client_factory(node))));
+    wallet->set_offline(true);
+    wallet->generate("", "");
+    wallet->set_offline(false);
+    const std::pair<uint64_t, uint64_t> expected{RING_SIZE, RING_SIZE};
+    EXPECT_EQ(expected, wallet_accessor_test::ring_sizes(*wallet));
+  }
 }

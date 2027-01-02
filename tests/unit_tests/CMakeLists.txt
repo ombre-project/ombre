@@ -44,6 +44,7 @@ set(unit_tests_sources
   checkpoints.cpp
   command_line.cpp
   crypto.cpp
+  database_growth.cpp
   decompose_amount_into_digits.cpp
   device.cpp
   difficulty.cpp

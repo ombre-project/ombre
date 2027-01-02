@@ -310,6 +310,41 @@ TEST(wallet_storage, keeps_the_keys_file_while_the_keys_in_memory_are_decrypted)
     }
 }
 
+// Ombre: a new wallet with the name of an existing one is refused. The object kept that name all the same, and when the
+// program went on to use it, it wrote its own empty data over the other wallet's (Monero's fix 690fc6dad).
+TEST(wallet_storage, a_refused_new_wallet_leaves_the_existing_one_alone)
+{
+    const path wallet_file = unit_test::data_dir / "wallet_with_the_same_name";
+    const std::string keys_file = wallet_file.string() + ".keys";
+    remove(wallet_file);
+    remove(keys_file);
+
+    const epee::wipeable_string password("beepbeep");
+    std::string address, before, after;
+    {
+        tools::wallet2 w;
+        w.generate(wallet_file.string(), password);
+        address = w.get_address_as_str();
+    }
+    ASSERT_TRUE(load_file_to_string(wallet_file.string(), before));
+    {
+        tools::wallet2 w;
+        EXPECT_THROW(w.generate(wallet_file.string(), password), tools::error::file_exists);
+        EXPECT_EQ("", w.get_wallet_file());
+        EXPECT_EQ("", w.get_keys_file());
+        w.store();
+    }
+    ASSERT_TRUE(load_file_to_string(wallet_file.string(), after));
+    EXPECT_TRUE(before == after);
+    {
+        tools::wallet2 w;
+        ASSERT_NO_THROW(w.load(wallet_file.string(), password));
+        EXPECT_EQ(address, w.get_address_as_str());
+    }
+    remove(wallet_file);
+    remove(keys_file);
+}
+
 TEST(wallet_sign, requires_the_selected_private_key)
 {
     const epee::wipeable_string password("test-password");

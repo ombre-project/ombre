@@ -1024,13 +1024,22 @@ namespace net_utils
     guard.unlock();
     m_handler.after_init_connection();
     guard.lock();
-    m_state.protocol.wait_init = false;
+    const bool running = m_state.status == status_t::RUNNING;
+    if (running)
+      m_state.protocol.wait_init = false;
+    else {
+      // Teardown can close the socket during a composed write. Release the initialization guard on the socket strand.
+      auto self = connection<T>::shared_from_this();
+      boost::asio::post(m_strand, [this, self] {
+        std::lock_guard<std::mutex> guard(m_state.lock);
+        m_state.protocol.wait_init = false;
+        state_status_check();
+      });
+    }
     m_state.protocol.initialized = true;
-    if (m_state.status == status_t::INTERRUPTED)
-      on_interrupted();
-    else if (m_state.status == status_t::TERMINATING)
-      on_terminating();
-    else if (!is_income || !m_state.ssl.enabled)
+    if (!running)
+      return true;
+    if (!is_income || !m_state.ssl.enabled)
       start_read();
     else
       start_handshake();
@@ -1221,11 +1230,15 @@ namespace net_utils
       m_handler.handle_qued_callback();
       CATCH_ENTRY_SWALLOW_EX("m_handler.handle_qued_callback");
       std::lock_guard<std::mutex> guard(m_state.lock);
-      --m_state.protocol.wait_callback;
-      if (m_state.status == status_t::INTERRUPTED)
-        on_interrupted();
-      else if (m_state.status == status_t::TERMINATING)
-        on_terminating();
+      if (m_state.status == status_t::RUNNING)
+        --m_state.protocol.wait_callback;
+      else {
+        boost::asio::post(m_strand, [this, self] {
+          std::lock_guard<std::mutex> guard(m_state.lock);
+          --m_state.protocol.wait_callback;
+          state_status_check();
+        });
+      }
     });
     return true;
   }

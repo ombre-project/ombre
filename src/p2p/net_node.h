@@ -429,7 +429,7 @@ namespace nodetool
     size_t get_outgoing_connections_count();
     size_t get_outgoing_connections_count(network_zone&);
 
-    bool check_connection_and_handshake_with_peer(const epee::net_utils::network_address& na, uint64_t last_seen_stamp);
+    boost::optional<peerid_type> check_connection_and_handshake_with_peer(const epee::net_utils::network_address& na, uint64_t last_seen_stamp);
     bool gray_peerlist_housekeeping();
     bool check_incoming_connections();
 

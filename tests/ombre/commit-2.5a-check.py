@@ -92,6 +92,14 @@ def wait_rpc(port, method, secs=180):
             time.sleep(1)
     raise RuntimeError(f"no RPC answer on port {port} within {secs} s")
 
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while not all(tx["relayed"] for tx in other(DAEMON_RPC, "get_transaction_pool").get("transactions", [])):
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
+
 def start(args, name, cwd=None, env=ENV):
     p = subprocess.Popen(args, stdin=subprocess.DEVNULL, env=env, cwd=cwd,
                          stdout=open(f"{TMP}/{name}.out", "a"), stderr=subprocess.STDOUT)
@@ -268,6 +276,7 @@ try:
     txid = re.search(r"transaction <?([0-9a-f]{64})>?", out)
     pool = other(DAEMON_RPC, "get_transaction_pool_hashes")
     height = result(DAEMON_RPC, "get_info")["height"]
+    wait_for_pool()
     result(DAEMON_RPC, "generateblocks", {"amount_of_blocks": 1, "wallet_address": addr})
     tx = other(DAEMON_RPC, "get_transactions", {"txs_hashes": [txid[1]]}) if txid else {}
     mined = bool(tx.get("txs")) and not tx["txs"][0].get("in_pool", True) and tx["txs"][0].get("block_height") == height

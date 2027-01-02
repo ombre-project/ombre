@@ -38,8 +38,11 @@
 #include "net/i2p_address.h"
 #include "net/tor_address.h"
 #include "unit_tests_utils.h"
+#include <algorithm>
 #include <array>
 #include <condition_variable>
+#include <cstring>
+#include <thread>
 
 #define MAKE_IPV4_ADDRESS(a,b,c,d) epee::net_utils::ipv4_network_address{MAKE_IP(a,b,c,d),0}
 #define MAKE_IPV4_ADDRESS_PORT(a,b,c,d,e) epee::net_utils::ipv4_network_address{MAKE_IP(a,b,c,d),e}
@@ -1792,6 +1795,337 @@ TEST_F(checkpoint_protocol, a_checkpoint_overtakes_blocks_of_another_chain)
   // nobody has done anything wrong
   EXPECT_TRUE(network.dropped.empty());
   EXPECT_EQ(network.fails, 0);
+}
+
+namespace
+{
+  // Pruned nodes keep one of eight stripes of 4096 blocks each, and the newest 5500 blocks of the chain. This node is
+  // far behind a chain of 100,000 blocks, and syncs from such nodes.
+  struct stripes_core: public test_core
+  {
+    uint64_t height = 1, target = 100000;
+    uint64_t compiled_hashes = 0;                         // Ombre has none yet
+    uint32_t pruning_seed = 0;
+
+    static crypto::hash id(uint64_t height)
+    {
+      crypto::hash hash{};
+      ++height;
+      std::memcpy(hash.data, &height, sizeof(height));
+      return hash;
+    }
+    uint64_t get_current_blockchain_height() const override { return height; }
+    uint64_t get_target_blockchain_height() const { return target; }
+    uint32_t get_blockchain_pruning_seed() const { return pruning_seed; }
+    bool is_within_compiled_block_hash_area(uint64_t block) const { return block < compiled_hashes; }
+    bool has_block_weights(uint64_t block, uint64_t count) const { return block + count <= compiled_hashes; }
+    crypto::hash get_block_id_by_height(uint64_t block) const { return block < height ? id(block) : crypto::null_hash; }
+    bool have_block(const crypto::hash& block, int *where = NULL) const
+    {
+      uint64_t after;
+      std::memcpy(&after, block.data, sizeof(after));
+      if (where)
+        *where = HAVE_BLOCK_MAIN_CHAIN;
+      return after <= height;
+    }
+    bool have_block_unlocked(const crypto::hash& block, int *where = NULL) const { return have_block(block, where); }
+    uint64_t prevalidate_block_hashes(uint64_t, const std::vector<crypto::hash> &hashes, const std::vector<uint64_t>&) { return hashes.size(); }
+  };
+
+  struct stripes_network: public nodetool::p2p_endpoint_stub<cryptonote::cryptonote_connection_context>
+  {
+    std::vector<cryptonote::cryptonote_connection_context> peers;
+    std::vector<std::pair<boost::uuids::uuid, cryptonote::NOTIFY_REQUEST_GET_OBJECTS::request>> requests;
+    std::vector<boost::uuids::uuid> dropped;
+
+    bool invoke_notify_to_peer(int command, epee::levin::message_writer message, const epee::net_utils::connection_context_base& context) override
+    {
+      if (command != cryptonote::NOTIFY_REQUEST_GET_OBJECTS::ID)
+        return true;
+      epee::byte_slice bytes = message.finalize_notify(command);
+      bytes.remove_prefix(sizeof(epee::levin::bucket_head2));
+      requests.push_back({context.m_connection_id, {}});
+      EXPECT_TRUE(epee::serialization::load_t_from_binary(requests.back().second, epee::to_span(bytes)));
+      return true;
+    }
+    bool drop_connection(const epee::net_utils::connection_context_base& context) override
+    {
+      dropped.push_back(context.m_connection_id);
+      return true;
+    }
+    void for_each_connection(std::function<bool(cryptonote::cryptonote_connection_context&, nodetool::peerid_type, uint32_t)> f) override
+    {
+      for (auto &peer : peers)
+        if (!f(peer, 1, 0))
+          return;
+    }
+  };
+
+  struct sync_stripes: public ::testing::Test
+  {
+    typedef cryptonote::cryptonote_connection_context context_t;
+    typedef std::pair<uint32_t, uint32_t> stripes;        // the needed one, and the one that new peers should have
+    stripes_core core;
+    stripes_network network;
+    cryptonote::t_cryptonote_protocol_handler<stripes_core> handler{core, &network};
+
+    static uint32_t seed(uint32_t stripe) { return stripe ? tools::make_pruning_seed(stripe, CRYPTONOTE_PRUNING_LOG_STRIPES) : 0; }
+
+    // `sync_pruned` is the option --sync-pruned-blocks
+    void start(unsigned out_peers, bool sync_pruned = false)
+    {
+      auto vm = make_regtest_options(".");
+      vm.find(cryptonote::arg_sync_pruned_blocks.name)->second = boost::program_options::variable_value(sync_pruned, false);
+      ASSERT_TRUE(handler.init(vm));
+      handler.set_max_out_peers(epee::net_utils::zone::public_, out_peers);
+      network.peers.reserve(8);
+    }
+    // a peer with the whole chain, that keeps this stripe, or all blocks if it is 0
+    context_t &add_peer(uint32_t stripe)
+    {
+      network.peers.emplace_back();
+      context_t &peer = network.peers.back();
+      static_cast<epee::net_utils::connection_context_base&>(peer) =
+        {boost::uuids::random_generator()(), MAKE_IPV4_ADDRESS(1, 2, 3, uint8_t(network.peers.size())), false, false};
+      peer.m_state = context_t::state_normal;
+      peer.m_remote_blockchain_height = core.target;
+      peer.m_pruning_seed = seed(stripe);
+      return peer;
+    }
+    // the peer sends the hashes of the next blocks; returns false if it gets dropped for that
+    bool receive_hashes(context_t &peer, uint64_t blocks)
+    {
+      cryptonote::NOTIFY_RESPONSE_CHAIN_ENTRY::request arg{};
+      arg.start_height = core.height - 1;
+      arg.total_height = core.target;
+      for (uint64_t block = 0; block <= blocks; ++block)
+        arg.m_block_ids.push_back(core.id(arg.start_height + block));
+      arg.m_block_weights.resize(arg.m_block_ids.size(), 1000);
+      peer.m_expect_response = cryptonote::NOTIFY_RESPONSE_CHAIN_ENTRY::ID;
+      peer.m_expect_height = core.height;
+      peer.m_state = context_t::state_synchronizing;
+      epee::byte_slice data;
+      epee::serialization::store_t_to_binary(arg, data);
+      epee::byte_stream out;
+      bool handled = false;
+      handler.handle_invoke_map(true, arg_id, epee::to_span(data), out, peer, handled);
+      EXPECT_TRUE(handled);
+      return std::find(network.dropped.begin(), network.dropped.end(), peer.m_connection_id) == network.dropped.end();
+    }
+    static constexpr int arg_id = cryptonote::NOTIFY_RESPONSE_CHAIN_ENTRY::ID;
+  };
+}
+
+// Three peers that keep the needed stripe are enough, and the node looks for the next one. Blocks come from public
+// peers only, so those on Tor do not count (Monero's fix aa39351aa).
+TEST_F(sync_stripes, peers_on_tor_do_not_choose_the_stripe)
+{
+  start(12);
+  for (int i = 0; i < 3; ++i)
+    add_peer(0);
+  EXPECT_EQ(stripes(1, 2), handler.get_next_needed_pruning_stripe());
+  for (context_t &peer : network.peers)
+    static_cast<epee::net_utils::connection_context_base&>(peer) =
+      {boost::uuids::random_generator()(), net::tor_address::unknown(), false, false};
+  EXPECT_EQ(stripes(1, 1), handler.get_next_needed_pruning_stripe());
+}
+
+// Nor do peers whose own chain ends before the needed block (Monero's fix b88bdd00b).
+TEST_F(sync_stripes, a_peer_counts_if_it_has_the_block)
+{
+  core.height = CRYPTONOTE_PRUNING_STRIPE_SIZE - 6;
+  start(12);
+  for (int i = 0; i < 3; ++i)
+    add_peer(1);
+  network.peers[0].m_remote_blockchain_height = core.height;
+  EXPECT_EQ(stripes(1, 1), handler.get_next_needed_pruning_stripe());
+  network.peers[0].m_remote_blockchain_height = core.height + 1;
+  EXPECT_EQ(stripes(1, 2), handler.get_next_needed_pruning_stripe());
+
+  // the same for the peer that has the next stripe
+  context_t &next = add_peer(2);
+  next.m_remote_blockchain_height = CRYPTONOTE_PRUNING_STRIPE_SIZE;
+  EXPECT_EQ(stripes(1, 2), handler.get_next_needed_pruning_stripe());
+  next.m_remote_blockchain_height = CRYPTONOTE_PRUNING_STRIPE_SIZE + 1;
+  EXPECT_EQ(stripes(1, 1), handler.get_next_needed_pruning_stripe());
+}
+
+// All places for outgoing connections are taken, and a peer cannot send the next blocks. It was dropped to make room
+// for one that can, even when another peer with all blocks was there (b88bdd00b).
+TEST_F(sync_stripes, a_pruned_peer_stays_while_another_one_has_every_block)
+{
+  start(2);
+  context_t &pruned = add_peer(2), &full = add_peer(0);
+  EXPECT_TRUE(receive_hashes(pruned, 100));
+  EXPECT_TRUE(network.requests.empty());
+  EXPECT_EQ(context_t::state_standby, pruned.m_state);
+
+  full.m_remote_blockchain_height = 1;
+  EXPECT_FALSE(receive_hashes(pruned, 100));
+  EXPECT_TRUE(network.requests.empty());
+}
+
+// With --sync-pruned-blocks, a pruned node can take blocks without what it would prune anyway. That needs the hashes of
+// the blocks in the program, and Ombre has none yet. The node asked pruned peers for those blocks all the same, in
+// full, which they cannot send (Monero's fix 4dea5b894).
+TEST_F(sync_stripes, no_peer_is_asked_for_what_it_has_pruned)
+{
+  core.height = 5000;                                     // in stripe 2
+  core.pruning_seed = seed(1);
+  start(12, true);
+  context_t &wrong = add_peer(3), &right = add_peer(2);
+  EXPECT_TRUE(receive_hashes(wrong, 100));
+  EXPECT_TRUE(network.requests.empty());
+
+  EXPECT_TRUE(receive_hashes(right, 100));
+  ASSERT_EQ(1u, network.requests.size());
+  EXPECT_EQ(right.m_connection_id, network.requests[0].first);
+  EXPECT_FALSE(network.requests[0].second.prune);
+  ASSERT_FALSE(network.requests[0].second.blocks.empty());
+  EXPECT_EQ(core.id(5000), network.requests[0].second.blocks.front());
+}
+
+// The same node, once a program has the hashes: now the peer is asked, and told that the pruned blocks will do.
+TEST_F(sync_stripes, pruned_blocks_are_enough_where_their_hashes_are_known)
+{
+  core.height = 5000;
+  core.compiled_hashes = 50000;
+  core.pruning_seed = seed(1);
+  start(12, true);
+  context_t &wrong = add_peer(3);
+  EXPECT_TRUE(receive_hashes(wrong, 100));
+  ASSERT_EQ(1u, network.requests.size());
+  EXPECT_TRUE(network.requests[0].second.prune);
+  ASSERT_FALSE(network.requests[0].second.blocks.empty());
+  EXPECT_EQ(core.id(5000), network.requests[0].second.blocks.front());
+}
+
+// A wallet's transaction goes out over Tor or I2P if the node uses one of them. Without a connection there, it went
+// nowhere and was marked as sent all the same. Ombre's network has few such nodes, so that is the usual case at first
+// (Monero's fix 62332dfe7).
+TEST(node_server, own_transactions_need_a_connection_on_tor)
+{
+  const auto send = [](const std::vector<std::string> &tx_proxy) {
+    const path_t dir = create_temp_dir("tx-proxy-%%%%%%%%%%%%%%%%");
+    EXPECT_FALSE(dir.empty());
+    auto cleanup = epee::misc_utils::create_scope_leave_handler([&dir]{ remove_tree(dir); });
+    test_core pr_core;
+    cryptonote::t_cryptonote_protocol_handler<test_core> cprotocol(pr_core, NULL);
+    Server server(cprotocol);
+    cprotocol.set_p2p_endpoint(&server);
+    auto vm = make_regtest_options(dir);
+    vm.find(cryptonote::arg_offline.name)->second = boost::program_options::variable_value(false, false);
+    vm.find(nodetool::arg_p2p_bind_port.name)->second = boost::program_options::variable_value(std::string("0"), false);
+    vm.find(nodetool::arg_tx_proxy.name)->second = boost::program_options::variable_value(tx_proxy, false);
+    EXPECT_TRUE(server.init(vm));
+    nodetool::i_p2p_endpoint<cryptonote::cryptonote_connection_context>& endpoint = server;
+    const auto zone = endpoint.send_txs({cryptonote::blobdata(1, 'x')}, epee::net_utils::zone::invalid, boost::uuids::nil_uuid(), cryptonote::relay_method::local);
+    EXPECT_TRUE(server.deinit());
+    return zone;
+  };
+  EXPECT_EQ(epee::net_utils::zone::public_, send({}));
+  EXPECT_EQ(epee::net_utils::zone::invalid, send({"tor,127.0.0.1:9050"}));
+}
+
+// Every minute, a node visits one of the peers that it only knows from others. If the peer answers, it gets into the
+// list of good peers, and was entered there under the ID that the others had told. An ID changes with each start, and
+// a node never connects to a peer that has its own ID (Monero's fix 10906543f).
+// No address of this computer gets into the lists, so the visitor knows a public one and asks a SOCKS proxy for it. The
+// proxy is a few lines here that always connect to the same port.
+TEST(node_server, a_visited_peer_is_known_by_its_own_id)
+{
+  using tcp = boost::asio::ip::tcp;
+  struct node
+  {
+    const path_t dir = create_temp_dir("visited-%%%%%%%%%%%%%%%%");
+    test_core pr_core;
+    cryptonote::t_cryptonote_protocol_handler<test_core> cprotocol{pr_core, NULL};
+    Server server{cprotocol};
+    std::thread worker;
+
+    void start(const std::vector<nodetool::peerlist_entry> &known, const std::string &proxy)
+    {
+      cprotocol.set_p2p_endpoint(&server);
+      auto vm = make_regtest_options(dir);
+      const auto set = [&vm](const std::string &name, const boost::any &value) { vm.find(name)->second = boost::program_options::variable_value(value, false); };
+      set(cryptonote::arg_offline.name, false);
+      set(nodetool::arg_p2p_bind_port.name, std::string("0"));
+      set(nodetool::arg_no_igd.name, true);
+      set(nodetool::arg_in_peers.name, int64_t(4));
+      nodetool::peerlist_types peers{};
+      peers.gray = known;
+      boost::filesystem::create_directories(dir / "fake");
+      ASSERT_TRUE(nodetool::peerlist_storage{}.store((dir / "fake" / P2P_NET_DATA_FILENAME).string(), peers));
+      ASSERT_TRUE(server.init(vm, proxy));
+      worker = std::thread([this] { server.run(); });
+    }
+    ~node()
+    {
+      server.send_stop_signal();
+      if (worker.joinable())
+        worker.join();
+      server.deinit();
+      remove_tree(dir);
+    }
+  };
+  struct socks_proxy
+  {
+    boost::asio::io_context io;
+    tcp::acceptor acceptor{io, tcp::endpoint(boost::asio::ip::address_v4::loopback(), 0)};
+    tcp::socket client{io}, target{io};
+    std::array<char, 4096> there, back;
+    std::thread worker;
+
+    uint16_t port() const { return acceptor.local_endpoint().port(); }
+    static void forward(tcp::socket &from, tcp::socket &to, std::array<char, 4096> &data)
+    {
+      from.async_read_some(boost::asio::buffer(data), [&from, &to, &data](boost::system::error_code error, size_t size) {
+        if (!error)
+          boost::asio::write(to, boost::asio::buffer(data, size), error);
+        if (!error)
+          return forward(from, to, data);
+        boost::system::error_code ignored;
+        to.shutdown(tcp::socket::shutdown_both, ignored);
+      });
+    }
+    void start(uint16_t target_port)
+    {
+      acceptor.async_accept(client, [this, target_port](boost::system::error_code error) {
+        if (error)
+          return;
+        // version 4: 4, 1, port, address, user (empty here), 0; the answer has 8 bytes
+        std::array<char, 9> request;
+        boost::asio::read(client, boost::asio::buffer(request));
+        target.connect({boost::asio::ip::address_v4::loopback(), target_port});
+        const std::array<char, 8> granted{{0, 90}};
+        boost::asio::write(client, boost::asio::buffer(granted));
+        forward(client, target, there);
+        forward(target, client, back);
+      });
+      worker = std::thread([this] { io.run(); });
+    }
+    ~socks_proxy()
+    {
+      io.stop();
+      if (worker.joinable())
+        worker.join();
+    }
+  } proxy;
+  constexpr nodetool::peerid_type hearsay = 12345;
+  const epee::net_utils::network_address address = MAKE_IPV4_ADDRESS_PORT(1, 2, 3, 4, 48080);
+  node visited, visitor;
+  ASSERT_NO_FATAL_FAILURE(visited.start({}, {}));
+  proxy.start(visited.server.get_this_peer_port());
+  ASSERT_NO_FATAL_FAILURE(visitor.start({make_peer(address, hearsay, 100)}, "127.0.0.1:" + std::to_string(proxy.port())));
+  for (int i = 0; i < 100 && visitor.server.get_public_white_peers_count() == 0; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::vector<nodetool::peerlist_entry> gray, white;
+  visitor.server.get_public_peerlist(gray, white);
+  ASSERT_EQ(1u, white.size());
+  EXPECT_TRUE(gray.empty());
+  EXPECT_EQ(address, white[0].adr);
+  EXPECT_NE(hearsay, white[0].id);
+  EXPECT_NE(0u, white[0].id);
 }
 
 TEST(node_server, race_condition)

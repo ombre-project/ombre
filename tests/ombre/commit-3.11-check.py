@@ -3,10 +3,10 @@
 # requires-python = ">=3.15"
 # dependencies = ["requests", "psutil", "monotonic", "pyzmq", "deepdiff"]
 # ///
-# Commit 3.11 check, version 3 (version 2 keeps what the functional tests printed on both of their streams when it
-# stops them, where version 1 kept only standard output; version 3 knows the two files that commit 3.18 changed). Needs
-# Python 3.15 or newer, and for the tests it runs, the packages above in the same environment (the functional tests
-# import them).
+# Commit 3.11 check, version 4 (version 2 keeps what the functional tests printed on both of their streams when it
+# stops them, where version 1 kept only standard output; versions 3 and 4 know the files that commits 3.18 and 3.30
+# changed). Needs Python 3.15 or newer, and for the tests it runs, the packages above in the same environment (the
+# functional tests import them).
 # Commit 3.11 fits upstream's functional tests (tests/functional_tests: Python scripts that drive daemons and
 # wallets over RPC, started by functional_tests_rpc.py) to Ombre. The 18 changed files are upstream's with:
 #   - the launcher starting ombred and ombre-wallet-rpc;
@@ -63,10 +63,12 @@ UPSTREAM_BLOB = {
     "wallet.py": "1cbe4ee68fb485702fbbe2eae92f7d8081a44885",
 }
 CONFIG_BLOB = "82891b9de052b8984a829e7dbd0baeb1ab117392"
-# Ombre's files with upstream's later changes, by the same rules: its pull requests #11655 and #11675 (commit 3.18)
+# Ombre's files with upstream's later changes, by the same rules: its pull requests #11655 and #11675 (commit 3.18),
+# and #11710 (commit 3.30)
 LATER = {
     "proofs.py": "e8c59265b8f4ee03d021fd6582593a1b8b95b5d4",
     "sign_message.py": "05949d78849dbf310cc79758733b7ed92d207151",
+    "transfer.py": "bdefde7c26b6e6aae209b936554f3ce083697674",
 }
 PACKAGES = {"requests": "requests", "psutil": "psutil", "monotonic": "monotonic", "zmq": "pyzmq",
             "deepdiff": "deepdiff"}                                    # module: the package that has it

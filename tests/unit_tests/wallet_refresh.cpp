@@ -13,6 +13,14 @@
 // 2. A sent transaction that fails. When it has not been in the node's pool for 500 seconds, the wallet judges it as
 // failed and may spend its inputs again. Another transaction can have spent them by then, sent from a second wallet
 // with the same seed, and been mined. The wallet forgot that, and counted the spent outputs as money it still had.
+//
+// Two more since commit 3.30:
+//
+// 3. Hashes that start behind the end of the wallet's own chain. The wallet put them at its end all the same, so at
+// wrong heights (Monero's fix 0a424db17).
+//
+// 4. scan_tx. After it, the wallet skips all blocks below the scanned transactions. When a reorganization replaces
+// some of these blocks, it has to look at the new ones, or it does not see what they pay (Monero's fix 55e25d29b).
 
 #include <algorithm>
 #include <list>
@@ -43,6 +51,23 @@ public:
     uint64_t start_height = 0;
     wallet.m_run = true;
     wallet.fast_refresh(stop_height, start_height, history);
+  }
+
+  static void append_blocks(tools::wallet2 &wallet, uint64_t up_to)
+  {
+    while (wallet.m_blockchain.size() < up_to)
+      wallet.m_blockchain.push_back(crypto::rand<crypto::hash>());
+  }
+
+  static void skip_blocks_below(tools::wallet2 &wallet, uint64_t height) { wallet.m_skip_to_height = height; }
+
+  static void reorganize(tools::wallet2 &wallet, uint64_t height) { wallet.handle_reorg(height, nullptr); }
+
+  static bool skips(const tools::wallet2 &wallet, uint64_t height)
+  {
+    cryptonote::block block;
+    block.timestamp = std::time(nullptr);
+    return wallet.should_skip_block(block, height);
   }
 
   // An output of the wallet's, received in the block at that height. Returns the input that spends it.
@@ -109,6 +134,7 @@ struct node_chain
   std::vector<crypto::hash> hashes;
   std::vector<crypto::hash> first_ids;     // the first hash of each request
   std::vector<uint64_t> starts;            // the height each answer started from
+  uint64_t shift = 0;                      // how far from there it says that it started
 };
 
 // Answers /gethashes.bin as Blockchain::find_blockchain_supplement does: from the first hash of the request that is in
@@ -147,6 +173,7 @@ public:
     hashes.m_block_ids.assign(node.hashes.begin() + hashes.start_height, node.hashes.begin() + end);
     node.first_ids.push_back(request.block_ids.front());
     node.starts.push_back(hashes.start_height);
+    hashes.start_height += node.shift;
 
     const auto blob = epee::serialization::store_t_to_binary(hashes);
     response.m_response_code = 200;
@@ -236,6 +263,35 @@ TEST(wallet_refresh, no_checkpoint)
   const auto wallet = make_wallet(node);
   wallet_refresh_test::skip_to(*wallet, RESTORE_HEIGHT);
   expect_hashes(*wallet, node, 0);
+}
+
+TEST(wallet_refresh, hashes_behind_the_end_are_refused)
+{
+  node_chain node;
+  const auto wallet = make_wallet(node);
+  node.shift = 10;
+  wallet_refresh_test::skip_to(*wallet, RESTORE_HEIGHT);
+  EXPECT_EQ(1, wallet_refresh_test::hashes(*wallet).size());
+  EXPECT_EQ(1, node.starts.size());
+}
+
+TEST(wallet_refresh, a_reorg_below_the_scanned_height)
+{
+  tools::wallet2 wallet(cryptonote::MAINNET, 1, true);
+  wallet.set_offline(true);
+  wallet.generate("", "");
+  wallet.set_refresh_from_block_height(0);
+  wallet_refresh_test::append_blocks(wallet, 200);
+  wallet_refresh_test::skip_blocks_below(wallet, 180);
+  EXPECT_TRUE(wallet_refresh_test::skips(wallet, 179));
+  EXPECT_FALSE(wallet_refresh_test::skips(wallet, 180));
+
+  // one above the height changes nothing
+  wallet_refresh_test::reorganize(wallet, 190);
+  EXPECT_TRUE(wallet_refresh_test::skips(wallet, 179));
+  wallet_refresh_test::reorganize(wallet, 150);
+  EXPECT_TRUE(wallet_refresh_test::skips(wallet, 149));
+  EXPECT_FALSE(wallet_refresh_test::skips(wallet, 150));
 }
 
 TEST(wallet_refresh, failed_tx_releases_its_inputs)

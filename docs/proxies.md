@@ -25,6 +25,9 @@ or clearnet leaks can occur if misconfigured.
      anonymity zone (Tor/I2P) rather than clearnet peers.
    * Requires reachable anonymity-network peers via `--add-peer` or
      `--add-exclusive-node`.
+   * Without a connection there, such a transaction stays in this node's own pool,
+     and the node tries again every two minutes. It never goes over the clearnet
+     instead, and the `relay_tx` RPC call says that it was not relayed.
 3. **Removed Upstream Services:**
    * Ombre `v2.0.0` removes Monero DNS Pulse, Monero seed lists, and upstream
      auto-update checks, eliminating unsolicited background connections to

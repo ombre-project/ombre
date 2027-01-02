@@ -510,6 +510,8 @@ namespace cryptonote
     std::string db_sync_mode = command_line::get_arg(vm, cryptonote::arg_db_sync_mode);
     bool db_salvage = command_line::get_arg(vm, cryptonote::arg_db_salvage) != 0;
     bool fast_sync = command_line::get_arg(vm, arg_fast_block_sync) != 0;
+    CHECK_AND_ASSERT_MES(fast_sync || !command_line::get_arg(vm, arg_sync_pruned_blocks),
+        false, "--sync-pruned-blocks requires --fast-block-sync to be enabled");
     uint64_t blocks_threads = command_line::get_arg(vm, arg_prep_blocks_threads);
     std::string check_updates_string = command_line::get_arg(vm, arg_check_updates);
     size_t max_txpool_weight = command_line::get_arg(vm, arg_max_txpool_weight);
@@ -1082,13 +1084,15 @@ namespace cryptonote
       const uint64_t end = start_offset + count - 1;
       m_blockchain_storage.for_blocks_range(start_offset, end,
         [this, &emission_amount, &total_fee_amount](uint64_t, const crypto::hash& hash, const block& b){
-      std::vector<transaction> txs;
-      std::vector<crypto::hash> missed_txs;
       uint64_t coinbase_amount = get_outs_money_amount(b.miner_tx);
-      this->get_transactions(b.tx_hashes, txs, missed_txs, true);
       uint64_t tx_fee_amount = 0;
-      for(const auto& tx: txs)
+      // no lock of the chain in here: its holder may be waiting until this reader has finished, to enlarge the database
+      for (const auto& tx_hash : b.tx_hashes)
       {
+        blobdata tx_blob;
+        CHECK_AND_ASSERT_THROW_MES(m_blockchain_storage.get_db().get_pruned_tx_blob(tx_hash, tx_blob), "Transaction not found: " << tx_hash);
+        transaction tx;
+        CHECK_AND_ASSERT_THROW_MES(parse_and_validate_tx_base_from_blob(tx_blob, tx), "Invalid transaction: " << tx_hash);
         tx_fee_amount += get_tx_fee(tx);
       }
       
