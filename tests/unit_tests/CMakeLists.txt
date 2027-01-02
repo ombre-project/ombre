@@ -69,12 +69,14 @@ set(unit_tests_sources
   lmdb.cpp
   main.cpp
   memwipe.cpp
+  miner.cpp
   mlocker.cpp
   mnemonics.cpp
   mul_div.cpp
   multiexp.cpp
   multisig.cpp
   net.cpp
+  net_ssl.cpp
   node_server.cpp
   notify.cpp
   output_distribution.cpp
@@ -104,8 +106,10 @@ set(unit_tests_sources
   output_selection.cpp
   vercmp.cpp
   ringdb.cpp
+  wallet_api.cpp
   wallet_pool.cpp
   wallet_refresh.cpp
+  wallet_rings.cpp
   wallet_storage.cpp
   wipeable_string.cpp
   is_hdd.cpp
@@ -132,6 +136,7 @@ target_link_libraries(unit_tests
     net
     serialization
     wallet
+    wallet_api
     p2p
     signer
     version

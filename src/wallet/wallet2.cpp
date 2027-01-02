@@ -9724,7 +9724,8 @@ void wallet2::get_outs(std::vector<std::vector<tools::wallet2::get_outs_entry>> 
       if (get_rings(get_ringdb_key(), ring_key_images, all_outs))
       {
         for (size_t i = 0; i < ring_key_images.size(); ++i)
-          existing_rings[ring_key_images[i]] = std::move(all_outs[i]);
+          if (!all_outs[i].empty())
+            existing_rings[ring_key_images[i]] = std::move(all_outs[i]);
       }
     }
 
@@ -9873,7 +9874,15 @@ void wallet2::get_outs(std::vector<std::vector<tools::wallet2::get_outs_entry>> 
       if (td.m_key_image_known && !td.m_key_image_partial)
       {
 
-        const auto it = existing_rings.find(td.m_key_image);
+        auto it = existing_rings.find(td.m_key_image);
+        // Ombre: ignore a ring without the output. It is of no use, and it kept the wallet from asking for the output.
+        if (it != existing_rings.end() && std::find(it->second.begin(), it->second.end(), td.m_global_output_index) == it->second.end())
+        {
+          MWARNING("Known ring does not include the spent output: " + std::to_string(td.m_global_output_index)
+              + ", there may have been a reorg that moved the spent output's position in the chain. Making a new ring.");
+          existing_rings.erase(it);
+          it = existing_rings.end();
+        }
         const bool has_ring = it != existing_rings.end();
         if (has_ring)
         {
@@ -9883,7 +9892,6 @@ void wallet2::get_outs(std::vector<std::vector<tools::wallet2::get_outs_entry>> 
               "An output in this transaction was previously spent on another chain with ring size " +
               std::to_string(ring.size()) + ", it cannot be spent now with ring size " +
               std::to_string(fake_outputs_count + 1) + " as it is smaller: use a higher ring size");
-          bool own_found = false;
           for (const auto &out: ring)
           {
             MINFO("Ring has output " << out);
@@ -9894,20 +9902,12 @@ void wallet2::get_outs(std::vector<std::vector<tools::wallet2::get_outs_entry>> 
               ++num_found;
               seen_indices.emplace(out);
               if (out == td.m_global_output_index)
-              {
                 MINFO("This is the real output");
-                own_found = true;
-              }
             }
             else
             {
               MINFO("Ignoring output " << out << ", too recent");
             }
-          }
-          if (!own_found)
-          {
-            MWARNING("Known ring does not include the spent output: " + std::to_string(td.m_global_output_index)
-                + ", there may have been a reorg that moved the spent output's position in the chain");
           }
         }
       }
@@ -9915,7 +9915,8 @@ void wallet2::get_outs(std::vector<std::vector<tools::wallet2::get_outs_entry>> 
       if (num_outs <= requested_outputs_count)
       {
         for (uint64_t i = 0; i < num_outs; i++)
-          add_output_to_lists({amount, i});
+          if (!seen_indices.count(i)) // Ombre: a known ring has put some of them on the lists already
+            add_output_to_lists({amount, i});
         // duplicate to make up shortfall: this will be caught after the RPC call,
         // so we can also output the amounts for which we can't reach the required
         // mixin after checking the actual unlockedness

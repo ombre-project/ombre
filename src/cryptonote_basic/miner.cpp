@@ -185,7 +185,7 @@ namespace cryptonote
   // Ombre: where block 1 has to hold the claims, nobody can mine it. The miner waits for it and begins with block 2.
   bool miner::is_claims_block(uint64_t height) const
   {
-    return height == 1 && m_nettype != FAKECHAIN && !get_config(m_nettype).BLOCK1_CLAIMS_TX_HASH.empty();
+    return height == 1 && m_nettype != UNDEFINED && m_nettype != FAKECHAIN && !get_config(m_nettype).BLOCK1_CLAIMS_TX_HASH.empty();
   }
   //-----------------------------------------------------------------------------------------------------
   bool miner::on_idle()

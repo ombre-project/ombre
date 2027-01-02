@@ -117,7 +117,8 @@ namespace net_utils
       boost::asio::ssl::stream<boost::asio::ip::tcp::socket> &socket,
       boost::asio::ssl::stream_base::handshake_type type,
       const std::string& host = {}) const;
-    boost::asio::ssl::context create_context() const;
+    //! Ombre: without a key in `auth`, a server gets a new RSA key and certificate, and a client none.
+    boost::asio::ssl::context create_context(boost::asio::ssl::stream_base::handshake_type type = boost::asio::ssl::stream_base::server) const;
 
     /*! \note If `this->support == autodetect && this->verification != none`,
           then the handshake will not fail when peer verification fails. The

@@ -299,7 +299,7 @@ ssl_options_t::ssl_options_t(std::vector<std::vector<std::uint8_t>> fingerprints
   std::sort(fingerprints_.begin(), fingerprints_.end());
 }
 
-boost::asio::ssl::context ssl_options_t::create_context() const
+boost::asio::ssl::context ssl_options_t::create_context(const boost::asio::ssl::stream_base::handshake_type type) const
 {
   // note: this enables a lot of old and insecure protocols, which we
   // promptly disable below - if the result is actually used
@@ -373,6 +373,11 @@ boost::asio::ssl::context ssl_options_t::create_context() const
   } else if (!private_key_exists && certificate_exists) {
     ASSERT_MES_AND_THROW("certificate is present, but private key file '" << auth.private_key_path << "' is missing");
   }
+
+  // Ombre: a client that was given no certificate shows none. It used to make one here, which no server can know, and the
+  // RSA key took a second or more.
+  if (auth.private_key_path.empty() && type == boost::asio::ssl::stream_base::client)
+    return ssl_context;
 
   if (auth.private_key_path.empty())
   {

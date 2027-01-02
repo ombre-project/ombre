@@ -3,9 +3,9 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Commit 3.14 check, version 4 (commits 3.16, 3.19 and 3.21 brought later changes to portable_binary_iarchive.hpp,
-# daemon.cpp and chaingen_main.cpp, so part 2 looks at these three in place of part 1). Standard library only; needs
-# Python 3.15 or newer.
+# Commit 3.14 check, version 5 (commits 3.16, 3.19, 3.21 and 3.29 brought later changes to portable_binary_iarchive.hpp,
+# daemon.cpp, chaingen_main.cpp and net_ssl.cpp, so part 2 looks at these four in place of part 1). Standard library
+# only; needs Python 3.15 or newer.
 # Ombre 2.0.0 was made from Monero v0.18.5.4. Monero v0.18.5.5 followed on 3 December 2026 with fixes, and commit
 # 3.14 brings them to Ombre:
 #   - blockchain: a block of a side chain is held to the main chain's timestamp rule, the median of the 60 blocks
@@ -24,11 +24,11 @@
 #   - ombred warns about a ZMQ endpoint that is not bound to a loopback address.
 # Not taken: Monero's version number, checkpoints and README, and changes to files that Ombre removed.
 # The check:
-#   1. 18 files are upstream's, byte for byte: 15 of Monero v0.18.5.5 (14 that Ombre had not changed, and
+#   1. 17 files are upstream's, byte for byte: 14 of Monero v0.18.5.5 (13 that Ombre had not changed, and
 #      net_node.h, where Ombre had only emptied the list of DNS seed domains that upstream removed) and the 3 of
 #      supercop's commit 7934c2ee4. Their git blob ids are upstream's;
-#   2. the 7 other files that Ombre had changed, portable_binary_iarchive.hpp, daemon.cpp and chaingen_main.cpp hold
-#      upstream's changes beside Ombre's own and later ones, and nothing names what upstream removed;
+#   2. the 7 other files that Ombre had changed, portable_binary_iarchive.hpp, daemon.cpp, chaingen_main.cpp and
+#      net_ssl.cpp hold upstream's changes beside Ombre's own and later ones, and nothing names what upstream removed;
 #   3. the unit tests that came with the fixes pass, and so does peerlist_storage.store, which they changed;
 #   4. the core test gen_block_ts_alt_chain, which came with the timestamp fix, passes: a block that the main
 #      chain's rule accepts is accepted on a side chain of 62 blocks;
@@ -58,7 +58,6 @@ MONERO_BLOB = {
     "contrib/epee/include/net/http_protocol_handler.inl": "3d2c56241daa17f2e59fccb4f32440059bfb9d4a",
     "contrib/epee/include/net/levin_protocol_handler_async.h": "ae958afd66ca160febcbbe06ba2fa3742c8e1c74",
     "contrib/epee/include/net/net_utils_base.h": "41412716bb9d26ce6a5fdf24e6bb79ce8530f299",
-    "contrib/epee/src/net_ssl.cpp": "dd970eebaf7daef4dea0830a024e7d3df35de55c",
     "external/boost/archive/portable_binary_oarchive.hpp": "d97b50b0126cffd0d0586400798324c0463ca06c",
     "src/common/varint.h": "8a7f2b7939f37b006d4f23e41c3d9b949afb1282",
     "src/p2p/net_node.h": "fd03a28dfd2e0ad3fd561fd5218ab04d215e4d1b",
@@ -79,7 +78,7 @@ SUPERCOP_BLOB = {
 }
 BLOCKCHAIN, NET_NODE, CONFIG = "src/cryptonote_core/blockchain.cpp", "src/p2p/net_node.inl", "src/cryptonote_config.h"
 ARGS, WALLET2, WALLET2_H = "src/daemon/command_line_args.h", "src/wallet/wallet2.cpp", "src/wallet/wallet2.h"
-NODE_TEST = "tests/unit_tests/node_server.cpp"
+NODE_TEST, NET_SSL = "tests/unit_tests/node_server.cpp", "contrib/epee/src/net_ssl.cpp"
 ARCHIVE, DAEMON = "external/boost/archive/portable_binary_iarchive.hpp", "src/daemon/daemon.cpp"
 CORE_TESTS = "tests/core_tests/chaingen_main.cpp"
 # file: (what upstream's changes put there, what they removed, Ombre's own text that must still be there)
@@ -127,6 +126,8 @@ MERGED = {
                  "TEST(node_server, pending_pingbacks_per_group)", "TEST(node_server, pending_pingbacks_total_limit)",
                  "TEST(node_server, pending_pingbacks_shutdown)"), (),
                 ('"--p2p-bind-ip=127.0.0.2",', '"--regtest",', "cryptonote::txout_to_tagged_key{}")),
+    NET_SSL: (("  X509_set_issuer_name(cert, X509_get_subject_name(cert));\n",), ("X509_NAME *name", "X509_set_issuer_name(cert, name)"),
+              ("  if (auth.private_key_path.empty() && type == boost::asio::ssl::stream_base::client)\n",)),
 }
 # names that upstream's changes removed, and where no source file may use them any more
 REMOVED = re.compile(r"CRYPTONOTE_DNS_TIMEOUT_MS|m_seed_nodes_list|get_dns_seed_nodes|m_enable_dns_seed_nodes|"

@@ -110,6 +110,17 @@ def until(test, seconds):
     return found
 
 
+def passed_on(node):
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+
+    def all_payments():
+        with OPEN.open(f"http://127.0.0.1:{node.port}/get_transaction_pool", b"{}", timeout=120) as answer:
+            return all(tx["relayed"] for tx in json.load(answer).get("transactions", []))
+
+    if not until(all_payments, 30):
+        raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+
+
 class Node:
     """An ombred on --regtest. `copy_of` is a stopped one whose chain it begins with."""
 
@@ -370,6 +381,7 @@ try:
     base.mine(85, first.address)
     first.rpc("refresh")
     first.rpc("transfer", destinations=[{"amount": n * COIN, "address": first.address} for n in (50, 60)])
+    passed_on(base)
     base.mine(8, second.address)  # the first one of these, 86, holds the payment
     base.mine(647)
     first.rpc("refresh")
@@ -470,6 +482,7 @@ try:
     longer.stop()
     kept = Node("kept", door).start("--offline", *LIST)
     second.at(kept).rpc("transfer", destinations=[{"amount": COIN, "address": first.address}])
+    passed_on(kept)
     kept.mine(10)
     second.rpc("refresh")
     there, kept_tip = kept.block(top + 8), kept.top()

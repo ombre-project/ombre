@@ -41,6 +41,7 @@
 
 #include "mnemonics/electrum-words.h"
 #include "mnemonics/english.h"
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/format.hpp>
 #include <sstream>
 #include <unordered_map>
@@ -2593,7 +2594,11 @@ void WalletImpl::pendingTxPostProcess(PendingTransactionImpl * pending)
 
 bool WalletImpl::doInit(const string &daemon_address, const std::string &proxy_address, uint64_t upper_transaction_size_limit, bool ssl)
 {
-    if (!m_wallet->init(daemon_address, m_daemon_login, proxy_address, upper_transaction_size_limit))
+    // Ombre: if the app asks for TLS, there is TLS or no connection. If it does not, there is plain HTTP. Upstream ignores
+    // ssl: it tries TLS with any certificate, and goes on without TLS if that fails.
+    const bool tls = ssl || boost::algorithm::istarts_with(daemon_address, "https://");
+    const auto support = tls ? epee::net_utils::ssl_support_t::e_ssl_support_enabled : epee::net_utils::ssl_support_t::e_ssl_support_disabled;
+    if (!m_wallet->init(daemon_address, m_daemon_login, proxy_address, upper_transaction_size_limit, true, support))
        return false;
 
     // in case new wallet, this will force fast-refresh (pulling hashes instead of blocks)

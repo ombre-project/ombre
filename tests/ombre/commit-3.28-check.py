@@ -40,7 +40,7 @@ TOOL, MINER, CORE = "utils/ombre/block1.py", "src/cryptonote_basic/miner.cpp", "
 CHANGES = {
     CORE: ("      if (time_boundary < launch)",),
     MINER: (
-        "    return height == 1 && m_nettype != FAKECHAIN && !get_config(m_nettype).BLOCK1_CLAIMS_TX_HASH.empty();\n",
+        " && m_nettype != FAKECHAIN && !get_config(m_nettype).BLOCK1_CLAIMS_TX_HASH.empty();\n",
         "    if (is_claims_block(m_height)) // there is nothing to measure yet\n",
         "      if (is_claims_block(height))",
     ),

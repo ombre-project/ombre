@@ -112,6 +112,18 @@ def wait_rpc(proc, port, method, secs=180):
     raise RuntimeError(f"no RPC answer on port {port} within {secs} s")
 
 
+def wait_for_pool():
+    """ombred puts a payment into a block only once it has passed it on, a moment after it got it: this waits."""
+    end = time.time() + 30
+    while True:
+        with urllib.request.urlopen(f"http://127.0.0.1:{RPC}/get_transaction_pool", b"{}", timeout=60) as r:
+            if all(tx["relayed"] for tx in json.load(r).get("transactions", [])):
+                return
+        if time.time() > end:
+            raise RuntimeError("ombred did not pass on a payment of its pool within 30 s")
+        time.sleep(0.05)
+
+
 def start(cmd, log):
     with open(log, "w") as f:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, env=ENV)
@@ -188,6 +200,7 @@ try:
     rpc(RPC, "generateblocks", {"amount_of_blocks": 100, "wallet_address": maker})
     rpc(WALLET, "refresh")
     paid = rpc(WALLET, "transfer", {"destinations": [{"address": maker, "amount": 3 * COIN}]})["tx_hash"]
+    wait_for_pool()
     rpc(RPC, "generateblocks", {"amount_of_blocks": 1, "wallet_address": maker})
     rpc(WALLET, "refresh")
     rpc(WALLET, "store")

@@ -121,6 +121,18 @@ TEST(ringdb, found)
   ASSERT_EQ(outs, outs2);
 }
 
+// Ombre: Monero's fix d3080d789 came without a test. A key image without a ring used to hide the rings of all others.
+TEST(ringdb, found_beside_unknown)
+{
+  RingDB ringdb;
+  const crypto::key_image unknown = generate_key_image();
+  const std::vector<uint64_t> outs{43, 7320, 8429};
+  std::vector<std::vector<uint64_t>> all_outs;
+  ASSERT_TRUE(ringdb.set_ring(KEY_1, KEY_IMAGE_1, outs, false));
+  ASSERT_TRUE(ringdb.get_rings(KEY_1, {unknown, KEY_IMAGE_1, unknown}, all_outs));
+  ASSERT_EQ((std::vector<std::vector<uint64_t>>{{}, outs, {}}), all_outs);
+}
+
 TEST(ringdb, convert)
 {
   RingDB ringdb;

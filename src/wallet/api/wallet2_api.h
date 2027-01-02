@@ -561,6 +561,8 @@ struct Wallet
      * \param upper_transaction_size_limit
      * \param daemon_username
      * \param daemon_password
+     * \param use_ssl - false: plain HTTP, unless daemon_address begins with https://. true: only HTTPS, and with a
+     *                  certificate that the system trusts for this host
      * \param lightWallet - start wallet in light mode, connect to a openmonero compatible server.
      * \param proxy_address - set proxy address, empty string to disable
      * \return  - true on success
